@@ -113,6 +113,51 @@ def health():
     return {"ok": True, "service": "lerry-clipper-local-master", "mode": "local-windows"}
 
 
+@app.get("/stats")
+def get_stats(authorization: Optional[str] = Header(default=None)):
+    authorize(authorization, MASTER_TOKEN)
+    db = connect()
+    try:
+        rows = db.execute("SELECT status, created_at, result_json FROM jobs").fetchall()
+        counts = {"queued": 0, "processing": 0, "review": 0, "completed": 0, "failed": 0}
+        weekly = [0, 0, 0, 0, 0, 0, 0]
+        clips_completed = 0
+        for row in rows:
+            status = row["status"]
+            if status in counts:
+                counts[status] += 1
+            try:
+                created = datetime.fromisoformat(row["created_at"])
+                if created.tzinfo is None:
+                    created = created.replace(tzinfo=timezone.utc)
+                age_days = (datetime.now(timezone.utc).date() - created.astimezone(timezone.utc).date()).days
+                if 0 <= age_days < 7:
+                    weekly[created.weekday()] += 1
+            except (TypeError, ValueError):
+                pass
+            result = parse_json(row["result_json"], {})
+            clips_completed += len(result.get("clips", []))
+        total = len(rows)
+        finished = counts["completed"]
+        success_rate = round((finished / total) * 100, 2) if total else 0
+        return {
+            "ok": True,
+            "jobs_total": total,
+            "jobs_queued": counts["queued"],
+            "jobs_processing": counts["processing"] + counts["review"],
+            "jobs_completed": finished,
+            "jobs_failed": counts["failed"],
+            "clips_completed": clips_completed,
+            "clips_uploaded": 0,
+            "weekly_jobs": weekly,
+            "success_rate": success_rate,
+            "updated_at": now(),
+            "youtube_connected": False
+        }
+    finally:
+        db.close()
+
+
 @app.get("/agents")
 def get_agents(authorization: Optional[str] = Header(default=None)):
     authorize(authorization, MASTER_TOKEN)
