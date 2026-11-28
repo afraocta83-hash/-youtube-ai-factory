@@ -10,31 +10,43 @@ DATA.mkdir(exist_ok=True)
 (DATA / "artifacts").mkdir(exist_ok=True)
 (DATA / "work").mkdir(exist_ok=True)
 
-if not ENV_FILE.exists():
-    ENV_FILE.write_text(
-        "\n".join([
-            "# Generated locally. Keep this file private; it is ignored by Git.",
-            "CLIPPER_MASTER_URL=http://127.0.0.1:8000",
-            f"CLIPPER_API_TOKEN={secrets.token_urlsafe(40)}",
-            f"CLIPPER_WORKER_TOKEN={secrets.token_urlsafe(40)}",
-            f"CLIPPER_DB_PATH={DATA / 'clipper.sqlite3'}",
-            f"CLIPPER_ARTIFACT_DIR={DATA / 'artifacts'}",
-            f"CLIPPER_WORK_DIR={DATA / 'work'}",
-            "CLIPPER_WHISPER_MODEL=tiny",
-            "GROQ_API_KEY=",
-            "GROQ_MODEL=openai/gpt-oss-120b",
-            "CLIPPER_MAX_CLIPS=5",
-            "CLIPPER_MAX_SOURCE_GB=2",
-            "CLIPPER_POLL_SECONDS=5",
-            "CLIPPER_MAX_QUEUED_JOBS=3",
-            "",
-        ]),
-        encoding="utf-8",
-    )
-    print("File .env.local dibuat dengan token lokal acak.")
-else:
-    print("File .env.local sudah ada; tidak ditimpa.")
+existing = ENV_FILE.read_text(encoding="utf-8") if ENV_FILE.exists() else ""
+values = {}
+for line in existing.splitlines():
+    stripped = line.strip()
+    if not stripped or stripped.startswith("#") or "=" not in stripped:
+        continue
+    key, value = stripped.split("=", 1)
+    values[key.strip()] = value.strip()
 
+# Force local-only endpoints and local storage paths. Preserve existing API keys and non-empty tokens.
+defaults = {
+    "CLIPPER_MASTER_URL": "http://127.0.0.1:8000",
+    "CLIPPER_API_TOKEN": secrets.token_urlsafe(40),
+    "CLIPPER_WORKER_TOKEN": secrets.token_urlsafe(40),
+    "CLIPPER_DB_PATH": str(DATA / "clipper.sqlite3"),
+    "CLIPPER_ARTIFACT_DIR": str(DATA / "artifacts"),
+    "CLIPPER_WORK_DIR": str(DATA / "work"),
+    "CLIPPER_WHISPER_MODEL": "tiny",
+    "CLIPPER_MAX_CLIPS": "5",
+    "CLIPPER_MAX_SOURCE_GB": "2",
+    "CLIPPER_POLL_SECONDS": "5",
+    "CLIPPER_MAX_QUEUED_JOBS": "3",
+    "GROQ_API_KEY": "",
+    "GROQ_MODEL": "openai/gpt-oss-120b",
+}
+for key, default in defaults.items():
+    if key in {"CLIPPER_MASTER_URL", "CLIPPER_DB_PATH", "CLIPPER_ARTIFACT_DIR", "CLIPPER_WORK_DIR"}:
+        values[key] = default
+    elif not values.get(key):
+        values[key] = default
+
+ordered = [
+    "# Generated/updated by services/local/bootstrap.py. Keep private; .env.local is ignored by Git.",
+    *[f"{key}={value}" for key, value in defaults.items() for value in [values[key]]],
+]
+ENV_FILE.write_text("\n".join(ordered) + "\n", encoding="utf-8")
+print("Konfigurasi lokal disiapkan. Token yang sudah ada dan GROQ_API_KEY tidak ditampilkan atau ditimpa.")
 print(f"Project: {ROOT}")
 print(f"Python: {sys.version.split()[0]}")
 missing = [name for name in ("ffmpeg", "ffprobe") if shutil.which(name) is None]
