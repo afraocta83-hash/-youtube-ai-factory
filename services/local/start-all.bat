@@ -7,6 +7,7 @@ echo LERRY CLIPPER - LOCAL WINDOWS STARTUP
 echo No VPS. No Ubuntu. Local PC only.
 echo ==========================================
 where python >nul 2>nul || (echo Python tidak ditemukan. Install Python 3.11 atau 3.12, lalu ulangi.& pause & exit /b 1)
+python -c "import sys; raise SystemExit(0 if (3,11) <= sys.version_info[:2] < (3,13) else 1)" || (echo Gunakan Python 3.11 atau 3.12 64-bit untuk Faster-Whisper.& pause & exit /b 1)
 where node >nul 2>nul || (echo Node.js tidak ditemukan. Install Node.js 20 LTS, lalu ulangi.& pause & exit /b 1)
 where npm >nul 2>nul || (echo npm tidak ditemukan.& pause & exit /b 1)
 python services\local\bootstrap.py
