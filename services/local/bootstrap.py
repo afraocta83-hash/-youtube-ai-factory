@@ -21,6 +21,8 @@ if not ENV_FILE.exists():
             f"CLIPPER_ARTIFACT_DIR={DATA / 'artifacts'}",
             f"CLIPPER_WORK_DIR={DATA / 'work'}",
             "CLIPPER_WHISPER_MODEL=tiny",
+            "GROQ_API_KEY=",
+            "GROQ_MODEL=openai/gpt-oss-120b",
             "CLIPPER_MAX_CLIPS=5",
             "CLIPPER_MAX_SOURCE_GB=2",
             "CLIPPER_POLL_SECONDS=5",
