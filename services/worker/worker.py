@@ -28,6 +28,7 @@ GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 LAST_HIGHLIGHT_ENGINE = "local heuristic"
 LAST_PUBLICATION_METADATA: dict | None = None
 MAX_SOURCE_GB = float(os.getenv("CLIPPER_MAX_SOURCE_GB", "2"))
+MAX_ARTIFACT_BYTES = int(os.getenv("CLIPPER_MAX_ARTIFACT_BYTES", str(500 * 1024 * 1024)))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
 HEADERS = {"Authorization": f"Bearer {WORKER_TOKEN}"}
@@ -76,6 +77,8 @@ def upload(job_id: str, path: Path) -> str:
     target_dir = ARTIFACT_DIR / job_id
     target_dir.mkdir(parents=True, exist_ok=True)
     target = target_dir / path.name
+    if path.stat().st_size > MAX_ARTIFACT_BYTES:
+        raise RuntimeError(f"Artifact {path.name} melewati batas ukuran lokal.")
     shutil.copy2(path, target)
     return f"/artifacts/{job_id}/{path.name}"
 
@@ -357,6 +360,7 @@ def process(job: dict):
             update(job_id, "completed", 100, f"Selesai: {len(clips_for_dashboard)} klip lolos QC teknis. Menunggu pemeriksaan owner.",
                    clips=clips_for_dashboard, qc_report=qc_url, metadata_ref=metadata_url)
     except Exception as exc:
+        shutil.rmtree(ARTIFACT_DIR / job_id, ignore_errors=True)
         for name, state in list(AGENTS.items()):
             if state["status"] == "working":
                 set_agent(name, "error", state["progress"], str(exc)[:180])
