@@ -26,6 +26,7 @@ MODEL_SIZE = os.getenv("CLIPPER_WHISPER_MODEL", "tiny")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY2") or ""
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
 LAST_HIGHLIGHT_ENGINE = "local heuristic"
+LAST_PUBLICATION_METADATA: dict | None = None
 MAX_SOURCE_GB = float(os.getenv("CLIPPER_MAX_SOURCE_GB", "2"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
@@ -174,6 +175,12 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
             response.raise_for_status()
             raw = response.json()["choices"][0]["message"]["content"]
             data = json.loads(raw)
+            publication = data.get("publication") or {}
+            title = re.sub(r"\\s+", " ", str(publication.get("title", ""))).strip()[:90]
+            description = re.sub(r"\\s+", " ", str(publication.get("description", ""))).strip()[:1200]
+            hashtags = [tag for tag in publication.get("hashtags", []) if isinstance(tag, str) and re.fullmatch(r"#[A-Za-z0-9_]{2,30}", tag)][:8]
+            if title and description and hashtags:
+                LAST_PUBLICATION_METADATA = {"title": title, "description": description, "hashtags": hashtags}
             chosen = []
             for item in data.get("clips", [])[:MAX_CLIPS]:
                 start = max(0.0, float(item["start_seconds"]))
@@ -234,7 +241,7 @@ def render_clip(source: Path, rows: list[dict], start: float, end: float, index:
     return output, thumb
 
 
-def qc_clip(path: Path) -> dict:
+def qc_clip(path: Path, thumbnail: Path, subtitle: Path) -> dict:
     probe = json.loads(run([
         "ffprobe", "-v", "error", "-show_entries",
         "stream=codec_type,codec_name,width,height,r_frame_rate", "-show_entries",
@@ -249,7 +256,16 @@ def qc_clip(path: Path) -> dict:
         "audio_aac": bool(audio and audio.get("codec_name") == "aac"),
         "duration_15_to_60_seconds": 15 <= duration <= 60,
         "file_nonempty": path.is_file() and path.stat().st_size > 10000,
+        "subtitle_file_nonempty": subtitle.is_file() and subtitle.stat().st_size > 10,
+        "subtitle_has_timestamps": subtitle.is_file() and "-->" in subtitle.read_text(encoding="utf-8", errors="replace"),
+        "thumbnail_nonempty": thumbnail.is_file() and thumbnail.stat().st_size > 1000,
     }
+    if checks["thumbnail_nonempty"]:
+        thumb_probe = json.loads(run(["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "json", str(thumbnail)]))
+        thumb_stream = next(iter(thumb_probe.get("streams", [])), {})
+        checks["thumbnail_jpeg"] = thumb_stream.get("codec_name") == "mjpeg"
+    else:
+        checks["thumbnail_jpeg"] = False
     run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"], timeout=900)
     checks["decode_integrity"] = True
     if not all(checks.values()):
@@ -257,10 +273,24 @@ def qc_clip(path: Path) -> dict:
     return {"file": path.name, "duration_seconds": round(duration, 2), "checks": checks, "passed": True}
 
 
+def fallback_publication_metadata(segments: list[dict], language: str) -> dict:
+    joined = re.sub(r"\\s+", " ", " ".join(item["text"] for item in segments)).strip()
+    first_sentence = re.split(r"(?<=[.!?])\\s+", joined, maxsplit=1)[0] if joined else "Cuplikan video"
+    title = first_sentence[:87].rstrip(" ,;:-")
+    if len(first_sentence) > 90:
+        title += "…"
+    description = joined[:1000].rstrip()
+    hashtags = ["#Shorts", "#VideoClip", "#Highlights"]
+    if language.lower().startswith("id"):
+        hashtags = ["#Shorts", "#Cuplikan", "#VideoMenarik"]
+    return {"title": title or "Cuplikan video", "description": description, "hashtags": hashtags}
+
+
 def process(job: dict):
-    global CURRENT_JOB
+    global CURRENT_JOB, LAST_PUBLICATION_METADATA
     job_id, url = job["id"], job["source_url"]
     CURRENT_JOB = job_id
+    LAST_PUBLICATION_METADATA = None
     set_agent("Source Agent", "working", 10, "Memeriksa dan mengambil sumber video.")
     update(job_id, "processing", 5, "Source Agent memeriksa sumber video yang telah dikonfirmasi.")
     try:
@@ -294,7 +324,8 @@ def process(job: dict):
                 set_agent("Subtitle Agent", "working", pct, f"Membuat subtitle klip {index}/{len(candidates)}.")
                 update(job_id, "processing", min(82, 30 + index * 10), f"Editing dan Subtitle Agent merender klip {index} dari {len(candidates)}.")
                 video, thumb = render_clip(source, rows, start, end, index, folder)
-                qc = qc_clip(video)
+                subtitle_file = folder / f"clip-{index:02}.srt"
+                qc = qc_clip(video, thumb, subtitle_file)
                 metadata["qc"].append(qc)
                 video_url = upload(job_id, video)
                 thumb_url = upload(job_id, thumb)
@@ -311,6 +342,7 @@ def process(job: dict):
             set_agent("Editing Agent", "done", 100, "Semua video berhasil dirender.")
             set_agent("Subtitle Agent", "done", 100, "Semua subtitle berhasil dibuat.")
             set_agent("Thumbnail Agent", "done", 100, "Semua thumbnail berhasil dibuat.")
+            metadata["publication"] = LAST_PUBLICATION_METADATA or fallback_publication_metadata(segments, language)
             metadata_path = folder / "metadata.json"
             metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
             metadata_url = upload(job_id, metadata_path)
