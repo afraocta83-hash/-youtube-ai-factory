@@ -2,7 +2,7 @@
 
 import { FormEvent, CSSProperties, useEffect, useState } from "react";
 
-type Job = { id: string; status: string; progress?: number; message?: string; clips?: {video:string;thumbnail:string;subtitles:string}[]; qc_report?: string; metadata?: string; error?: string };
+type Job = { id: string; status: string; progress?: number; message?: string; clips?: {video:string;thumbnail:string;subtitles:string}[]; qc_report?: string; metadata?: string; error?: string; agents?: Record<string,{status:string;progress:number;message:string}> };
 
 const panel: CSSProperties = { background:"#fff", border:"1px solid #e4e9f2", borderRadius:18, padding:20, boxShadow:"0 8px 28px #2636530b" };
 const button: React.CSSProperties = { border:0, borderRadius:11, padding:"13px 18px", background:"#35486e", color:"#fff", fontWeight:800, cursor:"pointer" };
@@ -72,6 +72,19 @@ export default function ClipperPage() {
       <h2 style={{fontSize:22,margin:"12px 0 5px"}}>{job.status.replaceAll("_"," ").toUpperCase()}</h2>
       <p style={{color:"#71809a",lineHeight:1.6}}>{job.message || "Menunggu pembaruan dari mesin produksi."}</p>
       <div style={{height:8,background:"#edf1f7",borderRadius:20,overflow:"hidden"}}><div style={{height:"100%",width:`${Math.max(0,Math.min(100,job.progress||0))}%`,background:"#6b8acb",transition:"width .3s"}} /></div>
+      {job.agents && <div style={{marginTop:18}}>
+        <strong style={{display:"block",marginBottom:10}}>Tim Worker — 7 Staff</strong>
+        <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:9}}>
+          {Object.entries(job.agents).map(([name,agent])=><div key={name} style={{border:"1px solid #e4e9f2",borderRadius:11,padding:11,minWidth:0}}>
+            <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}>
+              <strong style={{fontSize:12}}>{name}</strong>
+              <span style={{fontSize:10,fontWeight:800,color:agent.status==="done"?"#28734b":agent.status==="working"?"#a66a12":agent.status==="error"?"#a33":"#8994a8"}}>{agent.status.toUpperCase()}</span>
+            </div>
+            <div style={{height:5,background:"#edf1f7",borderRadius:10,overflow:"hidden",margin:"8px 0 6px"}}><div style={{height:"100%",width:`${Math.max(0,Math.min(100,agent.progress||0))}%`,background:agent.status==="error"?"#d44":agent.status==="done"?"#43a477":"#6b8acb"}} /></div>
+            <div style={{fontSize:11,color:"#71809a",lineHeight:1.4}}>{agent.message}</div>
+          </div>)}
+        </div>
+      </div>}
       {job.error && <p style={{color:"#a33"}}>{job.error}</p>}
       {job.clips?.map((clip,i)=><article key={clip.video} style={{display:"flex",gap:14,alignItems:"center",padding:"12px 0",borderTop:"1px solid #edf0f5"}}>{clip.thumbnail && <img src={artifactUrl(clip.thumbnail)} alt={`Thumbnail klip ${i+1}`} style={{width:76,aspectRatio:"9/16",objectFit:"cover",borderRadius:9,background:"#edf1f7"}} />}<div><strong>Klip {i+1}</strong><p style={{margin:"6px 0"}}><a href={artifactUrl(clip.video)} target="_blank" rel="noreferrer">Tonton / unduh MP4</a></p>{clip.subtitles && <a href={artifactUrl(clip.subtitles)} target="_blank" rel="noreferrer" style={{fontSize:12}}>Unduh subtitle</a>}</div></article>)}
       {job.status==="completed" && <><p style={{fontWeight:800,color:"#28734b"}}>Hasil siap diperiksa. Upload tetap menunggu persetujuan owner.</p><p style={{fontSize:13}}>{job.qc_report && <a href={artifactUrl(job.qc_report)} target="_blank" rel="noreferrer">Unduh laporan QC</a>}{job.qc_report && job.metadata && " · "}{job.metadata && <a href={artifactUrl(job.metadata)} target="_blank" rel="noreferrer">Unduh metadata</a>}</p></>}
@@ -83,6 +96,6 @@ export default function ClipperPage() {
         ["03","QC & review","Validasi audio/video, thumbnail, metadata dan approval owner."]
       ].map(([n,title,desc])=><article key={n} style={panel}><span style={{color:"#9aa5b8",fontWeight:900}}>{n}</span><h3 style={{margin:"9px 0"}}>{title}</h3><p style={{color:"#71809a",fontSize:13,lineHeight:1.6,margin:0}}>{desc}</p></article>)}
     </section>
-    <p style={{fontSize:11,color:"#929db0",marginTop:24}}>Worker dan penyimpanan hasil belum aktif sampai VPS Master dan VPS Worker dikonfigurasi. Lerry tidak mengklaim job berhasil sebelum mesin master mengonfirmasi.</p>
+    <p style={{fontSize:11,color:"#929db0",marginTop:24}}>Mesin berjalan lokal di PC ini. Tujuh staff melaporkan status melalui Master lokal; hasil tetap menunggu pemeriksaan owner.</p>
   </main>;
 }
