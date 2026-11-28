@@ -1,42 +1,56 @@
-# Lerry Clipper — implementation plan
+# Lerry Clipper — Local Windows Architecture
 
-## Product direction
-This branch is being adapted from the previous animation-first product into a source-video clipping studio. The owner pastes one YouTube URL and confirms they own the source or have permission to download, edit, and publish it. Lerry must not claim to process a source until the Master API acknowledges a queued job.
+## Decision
 
-## Target workflow
-1. Owner submits a permitted source URL in `/clipper`.
-2. Next.js server proxy forwards the request to VPS Master using server-only `CLIPPER_MASTER_URL` and `CLIPPER_API_TOKEN`.
-3. Master validates the request and records a durable job in SQLite.
-4. Worker VPS polls the Master over HTTPS using a separate worker credential.
-5. Worker obtains an authorized source, transcribes it, ranks candidate moments, and renders 15–60 second vertical clips with FFmpeg.
-6. Enhancement: natural exposure/contrast/white-balance correction, moderate sharpening, safe subtitle placement, highlighted keywords, gentle smart zoom, and audio leveling/noise cleanup where practical.
-7. QC checks duration, aspect ratio, codec, audio stream, subtitle timing, and decode integrity.
-8. Master exposes result links and metadata. Owner reviews every MP4; upload is a separate approval.
+The supported initial deployment is one Windows PC. There are no VPS nodes, no Ubuntu host, and no Docker requirement. The dashboard, Master, SQLite database, Worker, transcription, FFmpeg rendering, and artifact storage run locally.
 
-## Two VPS split
-- Master: FastAPI, SQLite job queue, job state, owner-facing API, metadata, and worker coordination.
-- Worker: source acquisition for authorized media only, transcription/highlight analysis, FFmpeg render, thumbnail generation, and QC.
-- Do not treat the two VPS as one pooled RAM/CPU machine. Keep concurrency low and transfer job metadata over HTTPS; media files should be transferred or stored using an explicit shared artifact strategy.
+## Components
 
-## Current implementation in this commit
-- Added a mobile-friendly `/clipper` intake/status page.
-- Added a server-side proxy route at `/api/clipper/jobs`; secrets never go to browser JavaScript.
-- Added explicit rights confirmation and URL validation.
-- The page intentionally reports VPS Master as unavailable until runtime secrets are configured. No fake queue, fake progress, or fake clip links.
+1. Next.js dashboard at `127.0.0.1:3000`.
+2. FastAPI Master at `127.0.0.1:8000`.
+3. SQLite queue at `data/clipper.sqlite3`.
+4. One CPU Worker polling Master.
+5. Faster-Whisper tiny for speech transcription.
+6. Speech-density heuristic for candidate highlight selection.
+7. FFmpeg/FFprobe for 9:16 rendering, subtitles, thumbnail, and QC.
+8. Shared artifacts at `data/artifacts/{job_id}/`.
+9. Temporary files at `data/work/`, cleaned after each job.
 
-## Runtime secrets required on the Next.js host
-- `CLIPPER_MASTER_URL`: HTTPS base URL for the Master API.
-- `CLIPPER_API_TOKEN`: long random server-side token shared only with Master.
+## Seven-stage pipeline
 
-## Not yet implemented / not yet verified
-- FastAPI Master service and persistent SQLite job queue.
-- Separate Worker service, authenticated polling, and artifact transfer.
-- Speech transcription and semantic highlight ranking.
-- FFmpeg vertical reframing, dynamic subtitle rendering, visual/audio enhancement, thumbnails, and automated QC.
-- Real-source end-to-end test and two-VPS deployment.
+| Stage | Responsibility | Runtime |
+|---|---|---|
+| Source Agent | Validate and acquire authorized source | yt-dlp + FFprobe |
+| Transcription Agent | Speech-to-text and timestamps | Faster-Whisper |
+| Highlight Agent | Rank coherent speech-rich windows | Local Python heuristic |
+| Editing Agent | Cut and encode vertical video | FFmpeg |
+| Subtitle Agent | Generate SRT and burn captions | Python + FFmpeg/libass |
+| Thumbnail Agent | Extract representative frame | FFmpeg |
+| QC Agent | Probe streams and full decode | FFprobe + FFmpeg |
 
-## Safety and cost rules
-- No paid APIs, paid hosting, billing activation, or paid credits are introduced by this branch.
-- Only process media the owner owns or is authorized to use. A public URL alone is not proof of reuse rights; respect platform terms and access controls.
-- Never auto-publish. MP4 output must be reviewed and separately approved by the owner.
-- Keep `main`, Production, and YouTube publishing unchanged without separate approval.
+These are seven logical staff stages inside one Worker process, not seven independent model servers. This keeps CPU/RAM requirements lower and avoids new hosting costs.
+
+## Local security
+
+- Master and dashboard bind to loopback.
+- Master and Worker use separate random bearer tokens stored in root `.env.local`.
+- `.env.local` is ignored by Git.
+- Artifact names and job IDs are validated.
+- Job intake requires an explicit rights confirmation.
+- Owner review is mandatory; automatic publication is disabled.
+
+## Run
+
+Use `services/local/start-all.bat`. It bootstraps local secrets and storage, installs dependencies, and starts Master, Worker, and Dashboard. See [local runtime guide](../services/local/README.md).
+
+## Acceptance criteria
+
+- Master health responds on loopback.
+- Worker heartbeat shows all seven staff.
+- Owner can submit a permitted YouTube source.
+- Job progresses through all seven stages.
+- Up to five MP4s, SRTs, thumbnails, metadata, and QC report are stored locally.
+- QC confirms H.264, 1080x1920, AAC, 15–60 seconds, non-empty file, and full decode.
+- Dashboard displays per-agent progress and the owner reviews outputs before publication.
+
+A real-source acceptance run is still required before calling the full machine production-ready.
