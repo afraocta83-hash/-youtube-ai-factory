@@ -468,3 +468,18 @@ Implement the Worker on VPS 2 with a low-memory, low-concurrency pipeline: permi
 - `main` and Production remain untouched.
 - No VPS, Ubuntu, Docker, public tunnel, paid hosting, or automatic YouTube publishing was introduced.
 - Highlight selection remains a speech-density heuristic; face-aware crop and karaoke subtitles are not implemented.
+
+
+## Additional local completion work 2026-11-29
+- Added optional Groq semantic highlight selection using `GROQ_API_KEY`; the Worker falls back automatically to local speech-density scoring when no key is configured or the API call fails.
+- Added transcript-derived publication metadata fallback; when Groq is available, the same reasoning response can provide title, description, and hashtags.
+- Expanded QC to validate subtitle file/timestamps and thumbnail JPEG in addition to MP4 codecs, resolution, duration, file size, and full decode.
+- Added continuous Worker heartbeat during long transcription/render tasks and requeue recovery when a fresh Worker starts after interruption.
+- Added HTTP Range forwarding in the dashboard artifact proxy for MP4 seeking/playback.
+- Bootstrap now merges missing local configuration into an existing `.env.local`, forces local loopback/storage paths, preserves existing Groq keys, and never prints token values.
+- The Windows launcher enforces Python 3.11/3.12 and runs yt-dlp through the active Python interpreter to avoid PATH issues.
+
+## Latest verification gate
+- Earlier checks passed: Python syntax for Master/Worker/local bootstrap, TypeScript, and the dashboard build on the intermediate commits. One earlier TypeScript run failed due literal newline characters in the UI patch; the correction commit subsequently passed TypeScript and Next.js build.
+- The newest Groq metadata/QC/bootstrap changes are still awaiting their own final GitHub Actions result.
+- Real Windows startup and a real authorized source-to-MP4 run remain required. No claim of production acceptance until that local test passes.
