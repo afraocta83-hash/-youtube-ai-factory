@@ -33,6 +33,8 @@ defaults = {
     "CLIPPER_POLL_SECONDS": "5",
     "CLIPPER_MAX_QUEUED_JOBS": "3",
     "GROQ_API_KEY": "",
+    "GROQ_API_KEY2": "",
+    "GROQ_API_KEY3": "",
     "GROQ_MODEL": "openai/gpt-oss-120b",
     "QWEN_API_KEY": "",
     "QWEN_BASE_URL": "",
@@ -46,7 +48,8 @@ for key, default in defaults.items():
 
 ordered = [
     "# Generated/updated by services/local/bootstrap.py. Keep private; .env.local is ignored by Git.",
-    *[f"{key}={value}" for key, value in defaults.items() for value in [values[key]]],
+    *[f"{key}={values[key]}" for key in defaults],
+    *[f"{key}={value}" for key, value in values.items() if key not in defaults],
 ]
 ENV_FILE.write_text("\n".join(ordered) + "\n", encoding="utf-8")
 print("Konfigurasi lokal disiapkan. Token dan API key yang sudah ada tidak ditampilkan atau ditimpa.")
