@@ -36,7 +36,7 @@ The launcher:
 5. Starts the seven-stage Worker on the same PC.
 6. Starts the Next.js dashboard on `127.0.0.1:3000`.
 
-Open `http://127.0.0.1:3000/clipper`. After all three windows are running, execute `python services/local/smoke-test.py` from the repository root to verify Master, Worker heartbeat, and dashboard telemetry. The first Worker run downloads the Faster-Whisper tiny model; allow it to finish. The first transcription can take longer while the model loads. Optional: configure Qwen and/or Groq in `.env.local` for semantic Highlight Agent selection. Qwen is tried first, Groq is the fallback, and local speech-density scoring is the final fallback. For Qwen, set `QWEN_API_KEY`, `QWEN_BASE_URL`, and `QWEN_MODEL=qwen3.8-flash`. Use the Singapore Model Studio workspace endpoint in `QWEN_BASE_URL`, ending with `/compatible-mode/v1`; the workspace ID is required. Keep API keys private.
+Open `http://127.0.0.1:3000/clipper`. After all three windows are running, execute `python services/local/smoke-test.py` from the repository root to verify Master, Worker heartbeat, and dashboard telemetry. The first Worker run downloads the Faster-Whisper tiny model; allow it to finish. The first transcription can take longer while the model loads. Install Ollama for Windows, then download the default local model with `ollama pull qwen3:4b`. Ollama is the primary semantic Highlight Agent and runs on this PC without an API key. Its default OpenAI-compatible endpoint is `http://127.0.0.1:11434/v1`; set `OLLAMA_BASE_URL` and `OLLAMA_MODEL` in `.env.local` only if you use a different local endpoint or model. Groq is the cloud fallback when its API key is configured; local speech-density scoring is the final fallback. If Ollama is unavailable, the Worker logs the failure and continues to the next fallback.
 
 ## Local architecture
 
@@ -52,13 +52,13 @@ The Master and Worker share the artifact directory, so large MP4 files are copie
 
 1. Source Agent — authorized source validation and acquisition.
 2. Transcription Agent — Faster-Whisper speech-to-text.
-3. Highlight Agent — Qwen semantic selection first, Groq fallback, then local speech-density heuristic.
+3. Highlight Agent — Ollama local semantic selection first, Groq fallback, then local speech-density heuristic.
 4. Editing Agent — FFmpeg cutting and vertical rendering.
 5. Subtitle Agent — SRT generation and burn-in.
 6. Thumbnail Agent — representative frame extraction.
 7. QC Agent — FFprobe checks and full FFmpeg decode validation.
 
-Qwen and Groq are shared optional reasoning engines used by the Highlight Agent, not seven separate AI services. Do not put API keys in browser code or commit `.env.local`.
+Ollama and Groq are shared reasoning engines used by the Highlight Agent, not seven separate AI services. Do not put API keys in browser code or commit `.env.local`.
 
 Live agent status is available from the local Master at `GET /agents` (Master token required). Per-job agent status is included in `GET /jobs/{job_id}`.
 
