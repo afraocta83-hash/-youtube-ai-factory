@@ -25,9 +25,8 @@ MAX_CLIPS = min(5, max(1, int(os.getenv("CLIPPER_MAX_CLIPS", "5"))))
 MODEL_SIZE = os.getenv("CLIPPER_WHISPER_MODEL", "tiny")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY2") or os.getenv("GROQ_API_KEY3") or ""
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
-QWEN_API_KEY = os.getenv("QWEN_API_KEY", "")
-QWEN_BASE_URL = os.getenv("QWEN_BASE_URL", "").rstrip("/")
-QWEN_MODEL = os.getenv("QWEN_MODEL", "qwen3.8-flash")
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://127.0.0.1:11434/v1").rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen3:4b")
 LAST_HIGHLIGHT_ENGINE = "local heuristic"
 LAST_PUBLICATION_METADATA: dict | None = None
 MAX_SOURCE_GB = float(os.getenv("CLIPPER_MAX_SOURCE_GB", "2"))
@@ -150,11 +149,9 @@ def choose_clips_heuristic(segments: list[dict], duration: float) -> list[tuple[
 
 
 def request_semantic_highlights(provider: str, transcript_text: str, duration: float) -> dict:
-    if provider == "Qwen":
-        api_key, base_url, model = QWEN_API_KEY, QWEN_BASE_URL, QWEN_MODEL
-        if not api_key or not base_url:
-            raise RuntimeError("Qwen belum dikonfigurasi: isi QWEN_API_KEY dan QWEN_BASE_URL di .env.local")
-        endpoint = f"{base_url}/chat/completions"
+    if provider == "Ollama":
+        api_key, model = "", OLLAMA_MODEL
+        endpoint = f"{OLLAMA_BASE_URL}/chat/completions"
     else:
         api_key, model = GROQ_API_KEY, GROQ_MODEL
         endpoint = "https://api.groq.com/openai/v1/chat/completions"
@@ -170,7 +167,7 @@ def request_semantic_highlights(provider: str, transcript_text: str, duration: f
     )
     response = SESSION.post(
         endpoint,
-        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        headers=({"Authorization": f"Bearer {api_key}"} if api_key else {}) | {"Content-Type": "application/json"},
         json={
             "model": model, "temperature": 0.1, "max_tokens": 1400,
             "response_format": {"type": "json_object"},
@@ -193,11 +190,8 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
         transcript.pop()
         transcript_text = json.dumps(transcript, ensure_ascii=False)
 
-    providers = []
-    if QWEN_API_KEY and QWEN_BASE_URL:
-        providers.append(("Qwen", QWEN_MODEL))
-    elif QWEN_API_KEY:
-        print("Qwen API key ada tetapi QWEN_BASE_URL belum diisi; Qwen dilewati.", flush=True)
+    # Ollama is the primary local reasoning engine; no API key or cloud request is needed.
+    providers = [("Ollama", OLLAMA_MODEL)]
     if GROQ_API_KEY:
         providers.append(("Groq", GROQ_MODEL))
 
