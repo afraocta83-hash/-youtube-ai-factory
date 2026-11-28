@@ -176,8 +176,8 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
             raw = response.json()["choices"][0]["message"]["content"]
             data = json.loads(raw)
             publication = data.get("publication") or {}
-            title = re.sub(r"\\s+", " ", str(publication.get("title", ""))).strip()[:90]
-            description = re.sub(r"\\s+", " ", str(publication.get("description", ""))).strip()[:1200]
+            title = re.sub(r"\s+", " ", str(publication.get("title", ""))).strip()[:90]
+            description = re.sub(r"\s+", " ", str(publication.get("description", ""))).strip()[:1200]
             hashtags = [tag for tag in publication.get("hashtags", []) if isinstance(tag, str) and re.fullmatch(r"#[A-Za-z0-9_]{2,30}", tag)][:8]
             if title and description and hashtags:
                 LAST_PUBLICATION_METADATA = {"title": title, "description": description, "hashtags": hashtags}
@@ -274,8 +274,8 @@ def qc_clip(path: Path, thumbnail: Path, subtitle: Path) -> dict:
 
 
 def fallback_publication_metadata(segments: list[dict], language: str) -> dict:
-    joined = re.sub(r"\\s+", " ", " ".join(item["text"] for item in segments)).strip()
-    first_sentence = re.split(r"(?<=[.!?])\\s+", joined, maxsplit=1)[0] if joined else "Cuplikan video"
+    joined = re.sub(r"\s+", " ", " ".join(item["text"] for item in segments)).strip()
+    first_sentence = re.split(r"(?<=[.!?])\s+", joined, maxsplit=1)[0] if joined else "Cuplikan video"
     title = first_sentence[:87].rstrip(" ,;:-")
     if len(first_sentence) > 90:
         title += "…"
