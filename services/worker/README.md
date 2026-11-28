@@ -1,6 +1,6 @@
 # Lerry Clipper Worker — Local Windows
 
-One local CPU Worker executes seven sequential staff stages. It polls the local Master, acquires only owner-authorized sources, transcribes with Faster-Whisper tiny (CPU/int8), ranks speech-rich windows, renders up to five vertical MP4s, creates subtitles and thumbnails, and runs technical QC.
+One local CPU Worker executes seven sequential staff stages. It polls the local Master, acquires only owner-authorized sources, transcribes with Faster-Whisper tiny (CPU/int8), uses Groq semantic highlight selection when a key is configured (otherwise speech-density fallback), renders up to five vertical MP4s, creates subtitles and thumbnails, and runs technical QC.
 
 ## Run from repository root
 
