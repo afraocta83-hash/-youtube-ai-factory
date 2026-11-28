@@ -4,6 +4,7 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
 import time
 from pathlib import Path
 from typing import Any
@@ -336,6 +337,12 @@ def process(job: dict):
         heartbeat()
 
 
+def heartbeat_loop():
+    while True:
+        heartbeat()
+        time.sleep(10)
+
+
 def main():
     if not WORKER_TOKEN:
         raise SystemExit("CLIPPER_WORKER_TOKEN belum diatur di .env.local. Jalankan services/local/start-all.bat.")
@@ -343,6 +350,7 @@ def main():
     if missing:
         raise SystemExit("Program belum ditemukan di PATH Windows: " + ", ".join(missing))
     print(f"Lerry Clipper Worker lokal aktif. Master={MASTER_URL}; model={MODEL_SIZE}; CPU=int8", flush=True)
+    threading.Thread(target=heartbeat_loop, name="lerry-heartbeat", daemon=True).start()
     while True:
         try:
             heartbeat()
