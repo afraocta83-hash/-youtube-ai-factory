@@ -29,7 +29,7 @@ Source → Transcription → Highlight → Editing → Subtitle → Thumbnail �
 
 ## Limitations
 
-- Highlight ranking is a speech-density heuristic, not semantic AI judgment.
+- Highlight ranking uses the shared Groq reasoning engine when `GROQ_API_KEY` is configured; otherwise it falls back to a deterministic speech-density heuristic. The fallback is not semantic AI judgment.
 - Vertical framing is centered, not face-aware.
 - Captions are sentence-level, not karaoke word-by-word.
 - QC checks technical validity; owner must inspect editorial quality and rights.
