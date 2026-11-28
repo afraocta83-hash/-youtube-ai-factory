@@ -161,7 +161,7 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
                             "Do not invent events, quotes, or timestamps. Select up to five self-contained compelling clips. "
                             "Each clip must be 15 to 60 seconds, preserve the speaker's meaning, begin near a strong hook, "
                             "and end at a natural boundary. Return JSON only with this shape: "
-                            "{\"clips\":[{\"start_seconds\":0,\"end_seconds\":30,\"reason\":\"...\"]}. "
+                            "{\"clips\":[{\"start_seconds\":0,\"end_seconds\":30,\"reason\":\"...\"}]}. "
                             "All timestamps must fall within the source duration."
                         )},
                         {"role": "user", "content": f"Source duration: {duration:.2f} seconds. Transcript: {transcript_text}"}
