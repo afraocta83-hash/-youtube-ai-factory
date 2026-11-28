@@ -18,7 +18,7 @@ export async function GET(request: Request) {
   const configBase = process.env.CLIPPER_MASTER_URL?.trim().replace(/\/$/, "");
   const token = process.env.CLIPPER_API_TOKEN?.trim();
   if (!configBase || !token) {
-    return NextResponse.json({ error: "VPS Master belum terhubung." }, { status: 503 });
+    return NextResponse.json({ error: "Master lokal belum siap. Jalankan services/local/start-all.bat." }, { status: 503 });
   }
 
   const params = new URL(request.url).searchParams;
@@ -42,6 +42,6 @@ export async function GET(request: Request) {
     headers.set("Cache-Control", "private, no-store");
     return new Response(upstream.body, { status: 200, headers });
   } catch {
-    return NextResponse.json({ error: "Tidak dapat menghubungi VPS Master." }, { status: 502 });
+    return NextResponse.json({ error: "Tidak dapat menghubungi Master lokal." }, { status: 502 });
   }
 }
