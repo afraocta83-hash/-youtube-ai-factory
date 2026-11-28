@@ -144,7 +144,7 @@ def choose_clips_heuristic(segments: list[dict], duration: float) -> list[tuple[
 
 
 def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, float, list[dict]]]:
-    global LAST_HIGHLIGHT_ENGINE
+    global LAST_HIGHLIGHT_ENGINE, LAST_PUBLICATION_METADATA
     if GROQ_API_KEY:
         try:
             transcript = [{"start": round(s["start"], 2), "end": round(s["end"], 2), "text": s["text"]} for s in segments]
