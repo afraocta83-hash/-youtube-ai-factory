@@ -57,7 +57,7 @@ The seven staff are stages inside one Worker process, not seven separate AI serv
 - H.264 MP4 + AAC audio.
 - Burned-in subtitles + SRT.
 - Thumbnail JPG.
-- Metadata JSON + technical QC JSON.
+- Publication metadata JSON (title, description, hashtags) + technical QC JSON.
 - Owner review required before publication.
 
 ## Local endpoints
