@@ -25,6 +25,9 @@ MAX_CLIPS = min(5, max(1, int(os.getenv("CLIPPER_MAX_CLIPS", "5"))))
 MODEL_SIZE = os.getenv("CLIPPER_WHISPER_MODEL", "tiny")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY2") or os.getenv("GROQ_API_KEY3") or ""
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+QWEN_API_KEY = os.getenv("QWEN_API_KEY", "")
+QWEN_BASE_URL = os.getenv("QWEN_BASE_URL", "").rstrip("/")
+QWEN_MODEL = os.getenv("QWEN_MODEL", "qwen3.8-flash")
 LAST_HIGHLIGHT_ENGINE = "local heuristic"
 LAST_PUBLICATION_METADATA: dict | None = None
 MAX_SOURCE_GB = float(os.getenv("CLIPPER_MAX_SOURCE_GB", "2"))
@@ -146,41 +149,64 @@ def choose_clips_heuristic(segments: list[dict], duration: float) -> list[tuple[
     return sorted(selected, key=lambda item: item[0])
 
 
+def request_semantic_highlights(provider: str, transcript_text: str, duration: float) -> dict:
+    if provider == "Qwen":
+        api_key, base_url, model = QWEN_API_KEY, QWEN_BASE_URL, QWEN_MODEL
+        if not api_key or not base_url:
+            raise RuntimeError("Qwen belum dikonfigurasi: isi QWEN_API_KEY dan QWEN_BASE_URL di .env.local")
+        endpoint = f"{base_url}/chat/completions"
+    else:
+        api_key, model = GROQ_API_KEY, GROQ_MODEL
+        endpoint = "https://api.groq.com/openai/v1/chat/completions"
+    system_prompt = (
+        "You are a strict short-form video highlight editor. Use only supplied transcript and timestamps. "
+        "Do not invent events, quotes, or timestamps. Select up to five self-contained compelling clips. "
+        "Each clip must be 15 to 60 seconds, preserve the speaker's meaning, begin near a strong hook, "
+        "and end at a natural boundary. Also create truthful YouTube metadata from the transcript only. "
+        "Return JSON only with this shape: "
+        "{\\"clips\\":[{\\"start_seconds\\":0,\\"end_seconds\\":30,\\"reason\\":\\"...\\"}],"
+        "\\"publication\\":{\\"title\\":\\"...\\",\\"description\\":\\"...\\",\\"hashtags\\":[\\"#Shorts\\"]}}. "
+        f"All timestamps must fall within the source duration of {duration:.2f} seconds."
+    )
+    response = SESSION.post(
+        endpoint,
+        headers={"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"},
+        json={
+            "model": model, "temperature": 0.1, "max_tokens": 1400,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": f"Source duration: {duration:.2f} seconds. Transcript: {transcript_text}"}
+            ]
+        },
+        timeout=55,
+    )
+    response.raise_for_status()
+    return json.loads(response.json()["choices"][0]["message"]["content"])
+
+
 def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, float, list[dict]]]:
     global LAST_HIGHLIGHT_ENGINE, LAST_PUBLICATION_METADATA
+    transcript = [{"start": round(s["start"], 2), "end": round(s["end"], 2), "text": s["text"]} for s in segments]
+    transcript_text = json.dumps(transcript, ensure_ascii=False)
+    while len(transcript_text) > 14000 and transcript:
+        transcript.pop()
+        transcript_text = json.dumps(transcript, ensure_ascii=False)
+
+    providers = []
+    if QWEN_API_KEY and QWEN_BASE_URL:
+        providers.append(("Qwen", QWEN_MODEL))
+    elif QWEN_API_KEY:
+        print("Qwen API key ada tetapi QWEN_BASE_URL belum diisi; Qwen dilewati.", flush=True)
     if GROQ_API_KEY:
+        providers.append(("Groq", GROQ_MODEL))
+
+    for provider, model in providers:
         try:
-            transcript = [{"start": round(s["start"], 2), "end": round(s["end"], 2), "text": s["text"]} for s in segments]
-            transcript_text = json.dumps(transcript, ensure_ascii=False)
-            while len(transcript_text) > 14000 and transcript:
-                transcript.pop()
-                transcript_text = json.dumps(transcript, ensure_ascii=False)
-            response = SESSION.post(
-                "https://api.groq.com/openai/v1/chat/completions",
-                headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
-                json={
-                    "model": GROQ_MODEL, "temperature": 0.1, "max_tokens": 1400,
-                    "response_format": {"type": "json_object"},
-                    "messages": [
-                        {"role": "system", "content": (
-                            "You are a strict short-form video highlight editor. Use only supplied transcript and timestamps. "
-                            "Do not invent events, quotes, or timestamps. Select up to five self-contained compelling clips. "
-                            "Each clip must be 15 to 60 seconds, preserve the speaker's meaning, begin near a strong hook, "
-                            "and end at a natural boundary. Also create truthful YouTube metadata from the transcript only. Return JSON only with this shape: "
-                            "{\"clips\":[{\"start_seconds\":0,\"end_seconds\":30,\"reason\":\"...\"}],\"publication\":{\"title\":\"...\",\"description\":\"...\",\"hashtags\":[\"#Shorts\"]}}. "
-                            "All timestamps must fall within the source duration."
-                        )},
-                        {"role": "user", "content": f"Source duration: {duration:.2f} seconds. Transcript: {transcript_text}"}
-                    ]
-                },
-                timeout=55,
-            )
-            response.raise_for_status()
-            raw = response.json()["choices"][0]["message"]["content"]
-            data = json.loads(raw)
+            data = request_semantic_highlights(provider, transcript_text, duration)
             publication = data.get("publication") or {}
-            title = re.sub(r"\s+", " ", str(publication.get("title", ""))).strip()[:90]
-            description = re.sub(r"\s+", " ", str(publication.get("description", ""))).strip()[:1200]
+            title = re.sub(r"\\s+", " ", str(publication.get("title", ""))).strip()[:90]
+            description = re.sub(r"\\s+", " ", str(publication.get("description", ""))).strip()[:1200]
             hashtags = [tag for tag in publication.get("hashtags", []) if isinstance(tag, str) and re.fullmatch(r"#[A-Za-z0-9_]{2,30}", tag)][:8]
             if title and description and hashtags:
                 LAST_PUBLICATION_METADATA = {"title": title, "description": description, "hashtags": hashtags}
@@ -195,10 +221,12 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
                     continue
                 chosen.append((start, end, rows))
             if chosen:
-                LAST_HIGHLIGHT_ENGINE = f"Groq semantic ({GROQ_MODEL})"
+                LAST_HIGHLIGHT_ENGINE = f"{provider} semantic ({model})"
                 return sorted(chosen, key=lambda item: item[0])
+            print(f"{provider} tidak menghasilkan rentang klip valid; mencoba provider berikutnya.", flush=True)
         except Exception as exc:
-            print(f"Groq Highlight Agent fallback ke heuristik lokal: {exc}", flush=True)
+            print(f"{provider} Highlight Agent gagal; mencoba provider berikutnya: {exc}", flush=True)
+
     LAST_HIGHLIGHT_ENGINE = "local speech-density heuristic"
     return choose_clips_heuristic(segments, duration)
 
