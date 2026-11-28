@@ -2,7 +2,7 @@
 
 import { FormEvent, CSSProperties, useEffect, useState } from "react";
 
-type Job = { id: string; status: string; progress?: number; message?: string; clips?: {video:string;thumbnail:string;subtitles:string}[]; qc_report?: string; metadata?: string; error?: string; agents?: Record<string,{status:string;progress:number;message:string}> };
+type Agent = {status:string;progress:number;message:string};\ntype Team = {online:boolean;agents:Record<string,Agent>};\ntype Job = { id: string; status: string; progress?: number; message?: string; clips?: {video:string;thumbnail:string;subtitles:string}[]; qc_report?: string; metadata?: string; error?: string; agents?: Record<string,Agent> };
 
 const panel: CSSProperties = { background:"#fff", border:"1px solid #e4e9f2", borderRadius:18, padding:20, boxShadow:"0 8px 28px #2636530b" };
 const button: React.CSSProperties = { border:0, borderRadius:11, padding:"13px 18px", background:"#35486e", color:"#fff", fontWeight:800, cursor:"pointer" };
@@ -12,7 +12,7 @@ export default function ClipperPage() {
   const [rights,setRights] = useState(false);
   const [busy,setBusy] = useState(false);
   const [job,setJob] = useState<Job|null>(null);
-  const [error,setError] = useState("");
+  const [error,setError] = useState("");\n  const [team,setTeam] = useState<Team>({online:false,agents:{}});
 
   useEffect(() => {
     if (!job?.id || ["completed","failed"].includes(job.status)) return;
@@ -29,6 +29,22 @@ export default function ClipperPage() {
     const timer = setInterval(poll,5000);
     return () => { active=false; clearInterval(timer); };
   },[job?.id,job?.status]);
+
+  useEffect(() => {
+    let active = true;
+    const pollTeam = async () => {
+      try {
+        const response = await fetch("/api/clipper/agents", {cache:"no-store"});
+        const data = await response.json();
+        if (active) setTeam({online:response.ok && Boolean(data.online),agents:data.agents || {}});
+      } catch {
+        if (active) setTeam({online:false,agents:{}});
+      }
+    };
+    void pollTeam();
+    const timer = setInterval(pollTeam,5000);
+    return () => {active=false;clearInterval(timer);};
+  },[]);
 
   function artifactUrl(path: string) {
     const filename = path.split("/").pop() || "";
@@ -66,6 +82,20 @@ export default function ClipperPage() {
       <button type="submit" disabled={busy || !rights} style={{...button,opacity:(busy || !rights) ? 0.55 : 1}}>{busy ? "Mengirim ke antrean…" : "Mulai proses klip"}</button>
       <p style={{fontSize:11,color:"#8994a8",marginBottom:0}}>Target output: 9:16 • 1080p jika sumber mendukung • 15–60 detik • MP4 + thumbnail + metadata + QC</p>
     </form>
+    <section style={{...panel,marginTop:18}}>
+      <div style={{display:"flex",justifyContent:"space-between",alignItems:"center",gap:10,marginBottom:12}}>
+        <strong>Tim Worker — 7 Staff</strong>
+        <span style={{fontSize:11,fontWeight:800,color:team.online?"#28734b":"#a33"}}>{team.online?"WORKER ONLINE":"WORKER OFFLINE"}</span>
+      </div>
+      <div style={{display:"grid",gridTemplateColumns:"repeat(2,minmax(0,1fr))",gap:9}}>
+        {Object.entries(team.agents).map(([name,agent])=><div key={name} style={{border:"1px solid #e4e9f2",borderRadius:11,padding:11,minWidth:0}}>
+          <div style={{display:"flex",justifyContent:"space-between",gap:8,alignItems:"center"}}><strong style={{fontSize:12}}>{name}</strong><span style={{fontSize:10,fontWeight:800,color:agent.status==="done"?"#28734b":agent.status==="working"?"#a66a12":agent.status==="error"?"#a33":"#8994a8"}}>{agent.status.toUpperCase()}</span></div>
+          <div style={{height:5,background:"#edf1f7",borderRadius:10,overflow:"hidden",margin:"8px 0 6px"}}><div style={{height:"100%",width:`${Math.max(0,Math.min(100,agent.progress||0))}%`,background:agent.status==="error"?"#d44":agent.status==="done"?"#43a477":"#6b8acb"}} /></div>
+          <div style={{fontSize:11,color:"#71809a",lineHeight:1.4}}>{agent.message}</div>
+        </div>)}
+        {!Object.keys(team.agents).length && <p style={{fontSize:12,color:"#71809a",gridColumn:"1 / -1",margin:0}}>Menunggu Worker lokal tersambung. Jalankan services/local/start-all.bat.</p>}
+      </div>
+    </section>
     {error && <p role="alert" style={{background:"#fff1f1",color:"#a33",padding:13,borderRadius:10,marginTop:16}}>{error}</p>}
     {job && <section style={{...panel,marginTop:18}}>
       <div style={{display:"flex",justifyContent:"space-between",gap:12,flexWrap:"wrap"}}><strong>Status produksi</strong><span style={{fontSize:12,color:"#64748b"}}>Job {job.id.slice(0,8)}</span></div>
