@@ -440,3 +440,31 @@ Implement the Worker on VPS 2 with a low-memory, low-concurrency pipeline: permi
 - Master artifact retrieval now requires the Master API credential; the Next.js server streams files through a server-side proxy rather than exposing the Master credential to the browser.
 - The dashboard shows each clip's thumbnail, MP4 link, and subtitle file link.
 - These checks are code-level implementation only. They have not yet been proven against a real source video or deployed VPS pair.
+
+
+---
+
+# LERRY CLIPPER — Local Windows runtime conversion 2026-11-29
+
+## Implemented on `experiment/openmontage-video-engine`
+- Converted Master defaults and startup behavior to local SQLite and local artifact storage; added schema migration for per-job seven-agent telemetry.
+- Added local Worker heartbeat and `GET /agents` telemetry endpoint.
+- Worker now reports seven sequential staff stages: Source, Transcription, Highlight, Editing, Subtitle, Thumbnail, and QC.
+- Worker shares the local artifact directory with Master and copies completed MP4/artifact files directly on disk, avoiding large HTTP multipart buffering.
+- Temporary source, audio, and render files are cleaned with a per-job temporary directory.
+- Added local Windows bootstrap and launch scripts for Master, Worker, and Next.js dashboard.
+- Added per-job seven-staff status cards to the Clipper dashboard and a local agent-status API proxy.
+- Replaced VPS-specific setup documentation with the single-PC Windows architecture.
+- Added local environment variables and Git ignore rules for `.env.local`, database, artifacts, and temporary work files.
+
+## Verification still required
+- GitHub Actions must pass on the latest branch commit.
+- Owner must run `services/local/start-all.bat` on the actual Windows PC; this session cannot install dependencies on that PC or start its local processes.
+- Verify Master health, Worker heartbeat, seven-agent status, and dashboard job submission.
+- Process one source the owner is authorized to use and inspect the resulting MP4, SRT, thumbnail, metadata, and QC report.
+- Until that real local run passes, the project is **implemented but not accepted as production-ready**.
+
+## Explicit boundaries
+- `main` and Production remain untouched.
+- No VPS, Ubuntu, Docker, public tunnel, paid hosting, or automatic YouTube publishing was introduced.
+- Highlight selection remains a speech-density heuristic; face-aware crop and karaoke subtitles are not implemented.
