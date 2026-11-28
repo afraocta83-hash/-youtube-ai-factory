@@ -2,7 +2,9 @@
 
 import { FormEvent, CSSProperties, useEffect, useState } from "react";
 
-type Agent = {status:string;progress:number;message:string};\ntype Team = {online:boolean;agents:Record<string,Agent>};\ntype Job = { id: string; status: string; progress?: number; message?: string; clips?: {video:string;thumbnail:string;subtitles:string}[]; qc_report?: string; metadata?: string; error?: string; agents?: Record<string,Agent> };
+type Agent = {status:string;progress:number;message:string};
+type Team = {online:boolean;agents:Record<string,Agent>};
+type Job = { id: string; status: string; progress?: number; message?: string; clips?: {video:string;thumbnail:string;subtitles:string}[]; qc_report?: string; metadata?: string; error?: string; agents?: Record<string,Agent> };
 
 const panel: CSSProperties = { background:"#fff", border:"1px solid #e4e9f2", borderRadius:18, padding:20, boxShadow:"0 8px 28px #2636530b" };
 const button: React.CSSProperties = { border:0, borderRadius:11, padding:"13px 18px", background:"#35486e", color:"#fff", fontWeight:800, cursor:"pointer" };
@@ -12,7 +14,8 @@ export default function ClipperPage() {
   const [rights,setRights] = useState(false);
   const [busy,setBusy] = useState(false);
   const [job,setJob] = useState<Job|null>(null);
-  const [error,setError] = useState("");\n  const [team,setTeam] = useState<Team>({online:false,agents:{}});
+  const [error,setError] = useState("");
+  const [team,setTeam] = useState<Team>({online:false,agents:{}});
 
   useEffect(() => {
     if (!job?.id || ["completed","failed"].includes(job.status)) return;
