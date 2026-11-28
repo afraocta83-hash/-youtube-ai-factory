@@ -36,7 +36,7 @@ The launcher:
 5. Starts the seven-stage Worker on the same PC.
 6. Starts the Next.js dashboard on `127.0.0.1:3000`.
 
-Open `http://127.0.0.1:3000/clipper`. The first Worker run downloads the Faster-Whisper tiny model; allow it to finish. The first transcription can take longer while the model loads.
+Open `http://127.0.0.1:3000/clipper`. The first Worker run downloads the Faster-Whisper tiny model; allow it to finish. The first transcription can take longer while the model loads. Optional: add a Groq API key to `.env.local` to enable semantic Highlight Agent selection; without a key, the Worker automatically uses the local speech-density heuristic. The rest of the pipeline stays local.
 
 ## Local architecture
 
@@ -56,7 +56,7 @@ The Master and Worker share the artifact directory, so large MP4 files are copie
 4. Editing Agent — FFmpeg cutting and vertical rendering.
 5. Subtitle Agent — SRT generation and burn-in.
 6. Thumbnail Agent — representative frame extraction.
-7. QC Agent — FFprobe checks and full FFmpeg decode validation.
+7. QC Agent — FFprobe checks and full FFmpeg decode validation.\n\nGroq is one shared optional reasoning engine for semantic highlight selection, not seven separate AI services. Do not put the API key in browser code or commit `.env.local`.
 
 Live agent status is available from the local Master at `GET /agents` (Master token required). Per-job agent status is included in `GET /jobs/{job_id}`.
 
