@@ -34,6 +34,9 @@ defaults = {
     "CLIPPER_MAX_QUEUED_JOBS": "3",
     "GROQ_API_KEY": "",
     "GROQ_MODEL": "openai/gpt-oss-120b",
+    "QWEN_API_KEY": "",
+    "QWEN_BASE_URL": "",
+    "QWEN_MODEL": "qwen3.8-flash",
 }
 for key, default in defaults.items():
     if key in {"CLIPPER_MASTER_URL", "CLIPPER_DB_PATH", "CLIPPER_ARTIFACT_DIR", "CLIPPER_WORK_DIR"}:
@@ -46,7 +49,7 @@ ordered = [
     *[f"{key}={value}" for key, value in defaults.items() for value in [values[key]]],
 ]
 ENV_FILE.write_text("\n".join(ordered) + "\n", encoding="utf-8")
-print("Konfigurasi lokal disiapkan. Token yang sudah ada dan GROQ_API_KEY tidak ditampilkan atau ditimpa.")
+print("Konfigurasi lokal disiapkan. Token dan API key yang sudah ada tidak ditampilkan atau ditimpa.")
 print(f"Project: {ROOT}")
 print(f"Python: {sys.version.split()[0]}")
 missing = [name for name in ("ffmpeg", "ffprobe") if shutil.which(name) is None]
