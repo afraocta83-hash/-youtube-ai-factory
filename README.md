@@ -1,74 +1,74 @@
-# LERRY CLIPPER — YouTube Shorts Studio
+# LERRY CLIPPER — Local YouTube Shorts Studio
 
-Lerry is a link-to-clips studio. The owner pastes a source video URL, confirms the right to use it, and submits one job. Lerry analyzes the source, selects moments, renders vertical Shorts, enhances captions and picture quality, runs technical QC, and waits for owner review before publication.
+Lerry Clipper runs on the owner's Windows PC. Paste an authorized source URL, submit one job, and the local seven-stage Worker pipeline prepares up to five vertical Shorts for owner review.
 
 ## Owner workflow
 
-1. Paste a YouTube HTTPS link.
-2. Confirm ownership or permission to download, edit, and publish the source.
-3. Submit once; VPS 1 Master records the job.
-4. VPS 2 Worker transcribes, selects speech-rich candidate moments, and renders vertical clips.
-5. Review MP4s, thumbnails, subtitles, metadata, and QC report.
-6. Publish only after a separate owner approval. Lerry does not auto-publish.
+1. Open `http://127.0.0.1:3000/clipper`.
+2. Paste a YouTube HTTPS URL for a video you own or are authorized to download, edit, and publish.
+3. Confirm usage rights and submit.
+4. Watch the seven staff progress: Source, Transcription, Highlight, Editing, Subtitle, Thumbnail, and QC.
+5. Review MP4, thumbnail, SRT subtitles, metadata, and QC report.
+6. Approve and publish manually. No automatic upload is performed.
 
-Target output: 9:16 vertical, 1080p, 15–60 seconds per clip, H.264 MP4, sentence-level subtitles, natural visual correction, thumbnail, metadata, and QC report.
+## Local Windows architecture
 
-## Two-VPS architecture
+- **Dashboard:** Next.js, local browser only.
+- **Master:** FastAPI + SQLite job queue on the same PC.
+- **Worker:** one CPU process on the same PC.
+- **AI transcription:** Faster-Whisper tiny, CPU/int8.
+- **Highlight selection:** deterministic speech-density heuristic.
+- **Editing/rendering:** FFmpeg + FFprobe.
+- **Artifacts:** shared local disk under `data/artifacts/`.
+- **Temporary files:** `data/work/`, removed when a job finishes or fails.
 
-- **VPS 1 — Master:** FastAPI, persistent SQLite queue, job status, metadata, artifact storage, and worker coordination.
-- **VPS 2 — Worker:** authorized source acquisition, Faster-Whisper tiny transcription, highlight heuristic, FFmpeg crop/reframe, subtitle rendering, modest visual/audio enhancement, thumbnail generation, and QC.
-- VPS resources are not pooled. The two machines communicate through authenticated HTTPS APIs. Keep concurrency at one job on 2 GB RAM.
+No VPS, Ubuntu, Docker, public tunnel, or paid hosting is required for the local setup. Keep the PC powered on while jobs run.
 
-## Implemented in this branch
+## First run
 
-- Mobile-first Clipper intake page is the default home route.
-- Server-side Next.js proxy for job intake/status; Master credentials are not exposed to browser JavaScript.
-- YouTube HTTPS URL validation and explicit rights confirmation.
-- FastAPI + SQLite Master queue with separate owner and worker credentials.
-- Worker service with yt-dlp source acquisition for authorized videos, Faster-Whisper tiny CPU/int8 transcription, speech-density window ranking, FFmpeg vertical render, sentence-level subtitles, modest brightness/contrast/saturation/sharpening, audio loudness normalization, thumbnails, FFprobe checks, and full decode validation.
-- Master artifact upload and authenticated retrieval; dashboard exposes MP4, thumbnail, subtitle, metadata, and QC report links.
-- Dockerfiles for Master and Worker, plus a persistent Master Compose template.
-- CI syntax check covers both Python services; the existing pipeline also checks TypeScript, Next.js build, and Remotion MP4 smoke render.
+Requirements: Windows 10/11, Python 3.11 or 3.12, Node.js 20 LTS, and FFmpeg with `ffmpeg` + `ffprobe` on PATH.
 
-## Not yet verified
+1. Install FFmpeg if needed: `winget install --id Gyan.FFmpeg.Shared -e`.
+2. Reopen the terminal after installation.
+3. Double-click `services/local/start-all.bat` from the repository.
+4. Open `http://127.0.0.1:3000/clipper`.
 
-- Neither VPS has been deployed or connected.
-- Next.js host still needs server-side CLIPPER_MASTER_URL and CLIPPER_API_TOKEN.
-- VPS 1 needs CLIPPER_API_TOKEN, a separate CLIPPER_WORKER_TOKEN, HTTPS reverse proxy, and persistent disk.
-- VPS 2 needs CLIPPER_MASTER_URL and the same CLIPPER_WORKER_TOKEN.
-- No real source has yet been processed by a deployed two-VPS system. No finished user MP4 is claimed.
+The launcher generates a private `.env.local` with random local tokens, installs dependencies, creates local storage, and starts Master, Worker, and Dashboard. Full setup and troubleshooting: [services/local/README.md](services/local/README.md).
 
-## Runtime configuration
+## Seven staff and engines
 
-Next.js host secrets:
-- CLIPPER_MASTER_URL: HTTPS base URL of VPS 1 Master.
-- CLIPPER_API_TOKEN: long random server-side token shared with Master.
+| Staff | Engine / skill | Output |
+|---|---|---|
+| Source Agent | yt-dlp + FFprobe | Validated source |
+| Transcription Agent | Faster-Whisper tiny | Transcript + timestamps |
+| Highlight Agent | Speech-density scoring | Up to five candidate ranges |
+| Editing Agent | FFmpeg / libx264 | Vertical H.264 MP4 |
+| Subtitle Agent | Transcript + SRT | Burned-in captions + SRT |
+| Thumbnail Agent | FFmpeg frame extraction | JPG thumbnail |
+| QC Agent | FFprobe + full FFmpeg decode | QC JSON report |
 
-VPS 1 Master:
-- CLIPPER_API_TOKEN: owner-to-Master credential.
-- CLIPPER_WORKER_TOKEN: different worker-only credential.
-- CLIPPER_DB_PATH: persistent SQLite path.
-- CLIPPER_ARTIFACT_DIR: persistent artifact directory.
+The seven staff are stages inside one Worker process, not seven separate AI servers. Groq is not required for this deterministic local pipeline. Semantic highlight selection, face-aware reframing, and karaoke word highlighting are not yet implemented.
 
-VPS 2 Worker:
-- CLIPPER_MASTER_URL: HTTPS base URL of VPS 1.
-- CLIPPER_WORKER_TOKEN: same worker-only credential as VPS 1.
-- Optional CLIPPER_WHISPER_MODEL, CLIPPER_MAX_CLIPS, and CLIPPER_POLL_SECONDS.
+## Output
 
-Setup guides:
-- [Master deployment](services/master/README.md)
-- [Worker deployment](services/worker/README.md)
-- [Two-VPS architecture](docs/LERRY_CLIPPER_ARCHITECTURE.md)
+- Up to five candidate clips.
+- 9:16, 1080x1920 target.
+- 15–60 seconds per clip.
+- H.264 MP4 + AAC audio.
+- Burned-in subtitles + SRT.
+- Thumbnail JPG.
+- Metadata JSON + technical QC JSON.
+- Owner review required before publication.
 
-## Cost, safety, and quality boundaries
+## Local endpoints
 
-- Free-first. This branch adds no paid API or paid media service.
-- Only process sources the owner owns or is authorized to download, edit, and publish. A public URL alone does not grant reuse rights; respect platform terms and access controls.
-- Highlight selection is currently a speech-density heuristic, not semantic AI judgment. It may miss visual-only moments or cut a thought mid-context.
-- Reframing is center-crop, not face-aware. Captions are sentence-level, not karaoke word-by-word.
-- QC verifies technical output, not editorial accuracy or copyright status. Owner must watch and approve every clip.
-- No automatic publishing. Production publishing is not changed by this branch.
+- Dashboard: `http://127.0.0.1:3000/clipper`
+- Master health: `http://127.0.0.1:8000/health`
+- Master agent telemetry: `GET http://127.0.0.1:8000/agents` (Bearer Master token)
+- Per-job status: `GET http://127.0.0.1:8000/jobs/{job_id}` (Bearer Master token)
 
-## Branch safety
+## Safety and limitations
 
-All Clipper work is isolated to experiment/openmontage-video-engine. Do not merge to main, deploy Production, or publish to YouTube without separate owner approval.
+Only process sources you own or have permission to download, edit, and publish. A public URL does not grant reuse rights; follow platform terms and access controls. This first release accepts HTTPS YouTube URLs only. Center crop is used rather than face-aware reframing. Highlight ranking is heuristic and may miss visual-only moments or cut a thought mid-context. QC is technical, not editorial or copyright approval. Inspect every clip before publishing.
+
+Keep `.env.local` private. It is ignored by Git. Do not paste tokens into chat or commit them. The local services bind to loopback and are not exposed to the LAN or public internet.
