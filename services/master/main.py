@@ -177,13 +177,11 @@ def worker_heartbeat(payload: Heartbeat, authorization: Optional[str] = Header(d
     try:
         stamp = now()
         previous = db.execute("SELECT last_seen,current_job FROM worker_state WHERE id=1").fetchone()
-        if previous and previous["current_job"]:
-            last_seen = datetime.fromisoformat(previous["last_seen"])
-            if (datetime.now(timezone.utc) - last_seen).total_seconds() > 30:
-                db.execute(
-                    "UPDATE jobs SET status='queued',progress=0,message='Worker restart terdeteksi; job dikembalikan ke antrean.',error=NULL,updated_at=? WHERE id=? AND status='processing'",
-                    (stamp, previous["current_job"])
-                )
+        if previous and previous["current_job"] and payload.current_job is None:
+            db.execute(
+                "UPDATE jobs SET status='queued',progress=0,message='Worker restart terdeteksi; job dikembalikan ke antrean.',error=NULL,updated_at=? WHERE id=? AND status='processing'",
+                (stamp, previous["current_job"])
+            )
         db.execute(
             "INSERT INTO worker_state (id,last_seen,current_job,agents_json) VALUES (1,?,?,?) "
             "ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,current_job=excluded.current_job,agents_json=excluded.agents_json",
