@@ -36,7 +36,7 @@ The launcher:
 5. Starts the seven-stage Worker on the same PC.
 6. Starts the Next.js dashboard on `127.0.0.1:3000`.
 
-Open `http://127.0.0.1:3000/clipper`. The first Worker run downloads the Faster-Whisper tiny model; allow it to finish. The first transcription can take longer while the model loads. Optional: add a Groq API key to `.env.local` to enable semantic Highlight Agent selection; without a key, the Worker automatically uses the local speech-density heuristic. The rest of the pipeline stays local.
+Open `http://127.0.0.1:3000/clipper`. After all three windows are running, execute `python services/local/smoke-test.py` from the repository root to verify Master, Worker heartbeat, and dashboard telemetry. The first Worker run downloads the Faster-Whisper tiny model; allow it to finish. The first transcription can take longer while the model loads. Optional: add a Groq API key to `.env.local` to enable semantic Highlight Agent selection; without a key, the Worker automatically uses the local speech-density heuristic. The rest of the pipeline stays local.
 
 ## Local architecture
 
