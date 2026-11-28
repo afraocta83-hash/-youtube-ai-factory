@@ -483,3 +483,12 @@ Implement the Worker on VPS 2 with a low-memory, low-concurrency pipeline: permi
 - Earlier checks passed: Python syntax for Master/Worker/local bootstrap, TypeScript, and the dashboard build on the intermediate commits. One earlier TypeScript run failed due literal newline characters in the UI patch; the correction commit subsequently passed TypeScript and Next.js build.
 - The newest Groq metadata/QC/bootstrap changes are still awaiting their own final GitHub Actions result.
 - Real Windows startup and a real authorized source-to-MP4 run remain required. No claim of production acceptance until that local test passes.
+
+
+## Final handoff snapshot — 2026-11-29
+
+- Working branch head at handoff: `experiment/openmontage-video-engine` (latest code commit `5cb052e`).
+- Confirmed passing GitHub Actions runs include: `78800cd` (TypeScript + Next build after the team UI correction), `426cb6f` (Python syntax + TypeScript + Next build for QC/metadata changes), `e670652` (QC agent progress + full build), and earlier local bootstrap/Worker recovery commits.
+- The final follow-up runs for the newest artifact-size, yt-dlp, and local smoke-test changes were still queued/in progress when this snapshot was written; check Actions before claiming the very latest commit passed.
+- Local acceptance command after startup: `python services/local/smoke-test.py`.
+- The only remaining acceptance step that requires the owner's PC is to start the local services and process one source the owner is authorized to use. This environment cannot start services on the owner's Windows PC or verify a real source download/render.
