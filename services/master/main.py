@@ -8,18 +8,23 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+from dotenv import load_dotenv
 from fastapi import FastAPI, Header, HTTPException, UploadFile, File
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, HttpUrl
 
-DB_PATH = Path(os.getenv("CLIPPER_DB_PATH", "./data/clipper.sqlite3"))
-ARTIFACT_DIR = Path(os.getenv("CLIPPER_ARTIFACT_DIR", "./artifacts"))
+ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT / ".env.local")
+DB_PATH = Path(os.getenv("CLIPPER_DB_PATH", str(ROOT / "data" / "clipper.sqlite3")))
+ARTIFACT_DIR = Path(os.getenv("CLIPPER_ARTIFACT_DIR", str(ROOT / "artifacts")))
 ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH.parent.mkdir(parents=True, exist_ok=True)
 MASTER_TOKEN = os.getenv("CLIPPER_API_TOKEN", "")
 WORKER_TOKEN = os.getenv("CLIPPER_WORKER_TOKEN", "")
-DB_PATH.parent.mkdir(parents=True, exist_ok=True)
+MAX_ARTIFACT_BYTES = int(os.getenv("CLIPPER_MAX_ARTIFACT_BYTES", str(500 * 1024 * 1024)))
+AGENT_NAMES = ["Source Agent", "Transcription Agent", "Highlight Agent", "Editing Agent", "Subtitle Agent", "Thumbnail Agent", "QC Agent"]
 
-app = FastAPI(title="Lerry Clipper Master", version="0.1.0")
+app = FastAPI(title="Lerry Clipper Local Master", version="1.0.0")
 
 
 def now() -> str:
@@ -27,33 +32,54 @@ def now() -> str:
 
 
 def connect():
-    db = sqlite3.connect(DB_PATH, timeout=20)
+    db = sqlite3.connect(DB_PATH, timeout=30)
     db.row_factory = sqlite3.Row
     db.execute("PRAGMA journal_mode=WAL")
+    db.execute("PRAGMA busy_timeout=30000")
     db.execute("""CREATE TABLE IF NOT EXISTS jobs (
         id TEXT PRIMARY KEY, source_url TEXT NOT NULL, status TEXT NOT NULL,
         progress INTEGER NOT NULL DEFAULT 0, message TEXT NOT NULL,
         rights_confirmed INTEGER NOT NULL, created_at TEXT NOT NULL,
-        updated_at TEXT NOT NULL, error TEXT, result_json TEXT
+        updated_at TEXT NOT NULL, error TEXT, result_json TEXT,
+        agent_state_json TEXT
+    )""")
+    columns = {row["name"] for row in db.execute("PRAGMA table_info(jobs)")}
+    if "agent_state_json" not in columns:
+        db.execute("ALTER TABLE jobs ADD COLUMN agent_state_json TEXT")
+    db.execute("""CREATE TABLE IF NOT EXISTS worker_state (
+        id INTEGER PRIMARY KEY CHECK (id=1), last_seen TEXT NOT NULL,
+        current_job TEXT, agents_json TEXT NOT NULL
     )""")
     return db
 
 
 def authorize(value: Optional[str], expected: str):
     if not expected:
-        raise HTTPException(status_code=503, detail="Server credential is not configured")
+        raise HTTPException(status_code=503, detail="Local machine token belum dibuat. Jalankan services/local/start-all.bat.")
     if value != f"Bearer {expected}":
         raise HTTPException(status_code=401, detail="Unauthorized")
 
 
+def parse_json(value, fallback):
+    try:
+        return json.loads(value) if value else fallback
+    except (TypeError, ValueError):
+        return fallback
+
+
+def default_agents(status="idle"):
+    return {name: {"status": status, "progress": 0, "message": "Menunggu tugas"} for name in AGENT_NAMES}
+
+
 def public_job(row):
-    artifacts = json.loads(row["result_json"]).get("clips", []) if row["result_json"] else []
-    clips = [{key: value for key, value in item.items()} for item in artifacts if isinstance(item, dict)]
+    result = parse_json(row["result_json"], {})
+    agents = parse_json(row["agent_state_json"], default_agents())
     return {
         "id": row["id"], "status": row["status"], "progress": row["progress"],
-        "message": row["message"], "error": row["error"], "clips": clips,
-        "qc_report": json.loads(row["result_json"]).get("qc_report") if row["result_json"] else None,
-        "metadata": json.loads(row["result_json"]).get("metadata") if row["result_json"] else None
+        "message": row["message"], "error": row["error"],
+        "clips": result.get("clips", []), "qc_report": result.get("qc_report"),
+        "metadata": result.get("metadata"), "agents": agents,
+        "created_at": row["created_at"], "updated_at": row["updated_at"]
     }
 
 
@@ -68,6 +94,12 @@ class WorkerUpdate(BaseModel):
     message: str
     error: Optional[str] = None
     result_json: Optional[str] = None
+    agents: Optional[dict] = None
+
+
+class Heartbeat(BaseModel):
+    current_job: Optional[str] = None
+    agents: dict
 
 
 @app.on_event("startup")
@@ -78,7 +110,25 @@ def startup():
 
 @app.get("/health")
 def health():
-    return {"ok": True, "service": "lerry-clipper-master"}
+    return {"ok": True, "service": "lerry-clipper-local-master", "mode": "local-windows"}
+
+
+@app.get("/agents")
+def get_agents(authorization: Optional[str] = Header(default=None)):
+    authorize(authorization, MASTER_TOKEN)
+    db = connect()
+    try:
+        row = db.execute("SELECT * FROM worker_state WHERE id=1").fetchone()
+        if row is None:
+            return {"ok": True, "online": False, "last_seen": None, "current_job": None, "agents": default_agents("offline")}
+        seen = datetime.fromisoformat(row["last_seen"])
+        online = (datetime.now(timezone.utc) - seen).total_seconds() <= 30
+        agents = parse_json(row["agents_json"], default_agents("offline"))
+        if not online:
+            agents = {name: {**data, "status": "offline"} for name, data in agents.items()}
+        return {"ok": True, "online": online, "last_seen": row["last_seen"], "current_job": row["current_job"], "agents": agents}
+    finally:
+        db.close()
 
 
 @app.post("/jobs", status_code=202)
@@ -87,16 +137,18 @@ def create_job(payload: CreateJob, authorization: Optional[str] = Header(default
     host = payload.source_url.host.lower().rstrip(".")
     allowed = host in {"youtube.com", "www.youtube.com", "m.youtube.com", "youtu.be"}
     if payload.source_url.scheme != "https" or not allowed:
-        raise HTTPException(status_code=400, detail="Only HTTPS YouTube URLs are supported in this first release")
+        raise HTTPException(status_code=400, detail="Hanya URL YouTube HTTPS yang didukung pada versi ini.")
     if not payload.rights_confirmed:
-        raise HTTPException(status_code=400, detail="Rights confirmation is required")
-    job_id = str(uuid.uuid4())
-    stamp = now()
+        raise HTTPException(status_code=400, detail="Konfirmasi hak penggunaan wajib.")
+    job_id, stamp = str(uuid.uuid4()), now()
     db = connect()
     try:
+        active = db.execute("SELECT COUNT(*) AS n FROM jobs WHERE status IN ('queued','processing')").fetchone()["n"]
+        if active >= int(os.getenv("CLIPPER_MAX_QUEUED_JOBS", "3")):
+            raise HTTPException(status_code=429, detail="Antrean penuh. Selesaikan pekerjaan aktif sebelum menambah job.")
         db.execute(
-            "INSERT INTO jobs (id,source_url,status,progress,message,rights_confirmed,created_at,updated_at) VALUES (?,?,?,?,?,?,?,?)",
-            (job_id, str(payload.source_url), "queued", 0, "Link diterima. Menunggu Worker VPS.", 1, stamp, stamp)
+            "INSERT INTO jobs (id,source_url,status,progress,message,rights_confirmed,created_at,updated_at,agent_state_json) VALUES (?,?,?,?,?,?,?,?,?)",
+            (job_id, str(payload.source_url), "queued", 0, "Link diterima. Menunggu Worker lokal.", 1, stamp, stamp, json.dumps(default_agents()))
         )
         db.commit()
         row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
@@ -112,8 +164,24 @@ def get_job(job_id: str, authorization: Optional[str] = Header(default=None)):
     try:
         row = db.execute("SELECT * FROM jobs WHERE id=?", (job_id,)).fetchone()
         if row is None:
-            raise HTTPException(status_code=404, detail="Job not found")
+            raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
         return {"ok": True, "job": public_job(row)}
+    finally:
+        db.close()
+
+
+@app.post("/worker/heartbeat")
+def worker_heartbeat(payload: Heartbeat, authorization: Optional[str] = Header(default=None)):
+    authorize(authorization, WORKER_TOKEN)
+    db = connect()
+    try:
+        db.execute(
+            "INSERT INTO worker_state (id,last_seen,current_job,agents_json) VALUES (1,?,?,?) "
+            "ON CONFLICT(id) DO UPDATE SET last_seen=excluded.last_seen,current_job=excluded.current_job,agents_json=excluded.agents_json",
+            (now(), payload.current_job, json.dumps(payload.agents))
+        )
+        db.commit()
+        return {"ok": True}
     finally:
         db.close()
 
@@ -130,7 +198,7 @@ def claim_job(authorization: Optional[str] = Header(default=None)):
             return {"job": None}
         stamp = now()
         db.execute("UPDATE jobs SET status='processing',progress=1,message=?,updated_at=? WHERE id=?",
-                   ("Worker mengambil job. Pemeriksaan sumber dimulai.", stamp, row["id"]))
+                   ("Worker lokal mengambil job. Source Agent mulai bekerja.", stamp, row["id"]))
         db.commit()
         updated = db.execute("SELECT * FROM jobs WHERE id=?", (row["id"],)).fetchone()
         return {"job": {**public_job(updated), "source_url": updated["source_url"]}}
@@ -143,38 +211,34 @@ def update_job(job_id: str, payload: WorkerUpdate, authorization: Optional[str] 
     authorize(authorization, WORKER_TOKEN)
     allowed = {"processing", "review", "completed", "failed"}
     if payload.status not in allowed or not 0 <= payload.progress <= 100:
-        raise HTTPException(status_code=400, detail="Invalid worker status")
+        raise HTTPException(status_code=400, detail="Status atau progress worker tidak valid.")
     db = connect()
     try:
         cur = db.execute(
-            "UPDATE jobs SET status=?,progress=?,message=?,error=?,result_json=?,updated_at=? WHERE id=?",
-            (payload.status, payload.progress, payload.message, payload.error, payload.result_json, now(), job_id)
+            "UPDATE jobs SET status=?,progress=?,message=?,error=?,result_json=COALESCE(?,result_json),agent_state_json=COALESCE(?,agent_state_json),updated_at=? WHERE id=?",
+            (payload.status, payload.progress, payload.message, payload.error, payload.result_json,
+             json.dumps(payload.agents) if payload.agents is not None else None, now(), job_id)
         )
         db.commit()
         if cur.rowcount == 0:
-            raise HTTPException(status_code=404, detail="Job not found")
+            raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
         return {"ok": True}
     finally:
         db.close()
 
 
 @app.post("/worker/jobs/{job_id}/artifacts")
-async def upload_artifact(
-    job_id: str,
-    file: UploadFile = File(...),
-    authorization: Optional[str] = Header(default=None)
-):
+async def upload_artifact(job_id: str, file: UploadFile = File(...), authorization: Optional[str] = Header(default=None)):
     authorize(authorization, WORKER_TOKEN)
-    safe_name = Path(file.filename or "artifact.mp4").name
-    if not safe_name or len(safe_name) > 180 or any(ch not in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-" for ch in safe_name):
-        raise HTTPException(status_code=400, detail="Invalid artifact filename")
+    safe_name = Path(file.filename or "artifact.bin").name
+    if not safe_name or len(safe_name) > 180 or not re.fullmatch(r"[A-Za-z0-9._-]+", safe_name):
+        raise HTTPException(status_code=400, detail="Nama file artifact tidak valid.")
     if Path(safe_name).suffix.lower() not in {".mp4", ".jpg", ".jpeg", ".png", ".json", ".srt", ".txt"}:
-        raise HTTPException(status_code=400, detail="Artifact type is not allowed")
+        raise HTTPException(status_code=400, detail="Jenis artifact tidak diizinkan.")
     db = connect()
     try:
-        row = db.execute("SELECT id FROM jobs WHERE id=?", (job_id,)).fetchone()
-        if row is None:
-            raise HTTPException(status_code=404, detail="Job not found")
+        if db.execute("SELECT id FROM jobs WHERE id=?", (job_id,)).fetchone() is None:
+            raise HTTPException(status_code=404, detail="Job tidak ditemukan.")
     finally:
         db.close()
     target_dir = ARTIFACT_DIR / job_id
@@ -185,10 +249,10 @@ async def upload_artifact(
         with target.open("wb") as output:
             while chunk := await file.read(1024 * 1024):
                 size += len(chunk)
-                if size > 500 * 1024 * 1024:
+                if size > MAX_ARTIFACT_BYTES:
                     output.close()
                     target.unlink(missing_ok=True)
-                    raise HTTPException(status_code=413, detail="Artifact exceeds 500 MB limit")
+                    raise HTTPException(status_code=413, detail="Artifact melewati batas ukuran lokal.")
                 output.write(chunk)
     finally:
         await file.close()
@@ -199,10 +263,27 @@ async def upload_artifact(
 def get_artifact(job_id: str, filename: str, authorization: Optional[str] = Header(default=None)):
     authorize(authorization, MASTER_TOKEN)
     if not re.fullmatch(r"[a-f0-9-]{36}", job_id, re.IGNORECASE):
-        raise HTTPException(status_code=400, detail="Invalid job ID")
+        raise HTTPException(status_code=400, detail="ID job tidak valid.")
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,180}", filename):
-        raise HTTPException(status_code=400, detail="Invalid artifact filename")
-    target = ARTIFACT_DIR / job_id / filename
-    if not target.is_file():
-        raise HTTPException(status_code=404, detail="Artifact not found")
+        raise HTTPException(status_code=400, detail="Nama file tidak valid.")
+    target = (ARTIFACT_DIR / job_id / filename).resolve()
+    if ARTIFACT_DIR.resolve() not in target.parents or not target.is_file():
+        raise HTTPException(status_code=404, detail="Artifact tidak ditemukan.")
     return FileResponse(target, filename=filename)
+
+
+@app.post("/jobs/{job_id}/retry")
+def retry_job(job_id: str, authorization: Optional[str] = Header(default=None)):
+    authorize(authorization, MASTER_TOKEN)
+    db = connect()
+    try:
+        cur = db.execute(
+            "UPDATE jobs SET status='queued',progress=0,message='Job dimasukkan kembali ke antrean.',error=NULL,result_json=NULL,agent_state_json=?,updated_at=? WHERE id=? AND status='failed'",
+            (json.dumps(default_agents()), now(), job_id)
+        )
+        db.commit()
+        if cur.rowcount == 0:
+            raise HTTPException(status_code=409, detail="Job tidak ditemukan atau belum berstatus gagal.")
+        return {"ok": True, "job_id": job_id, "status": "queued"}
+    finally:
+        db.close()
