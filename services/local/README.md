@@ -36,7 +36,7 @@ The launcher:
 5. Starts the seven-stage Worker on the same PC.
 6. Starts the Next.js dashboard on `127.0.0.1:3000`.
 
-Open `http://127.0.0.1:3000/clipper`. After all three windows are running, execute `python services/local/smoke-test.py` from the repository root to verify Master, Worker heartbeat, and dashboard telemetry. The first Worker run downloads the Faster-Whisper tiny model; allow it to finish. The first transcription can take longer while the model loads. Optional: add a Groq API key to `.env.local` to enable semantic Highlight Agent selection; without a key, the Worker automatically uses the local speech-density heuristic. The rest of the pipeline stays local.
+Open `http://127.0.0.1:3000/clipper`. After all three windows are running, execute `python services/local/smoke-test.py` from the repository root to verify Master, Worker heartbeat, and dashboard telemetry. The first Worker run downloads the Faster-Whisper tiny model; allow it to finish. The first transcription can take longer while the model loads. Optional: configure Qwen and/or Groq in `.env.local` for semantic Highlight Agent selection. Qwen is tried first, Groq is the fallback, and local speech-density scoring is the final fallback. For Qwen, set `QWEN_API_KEY`, `QWEN_BASE_URL`, and `QWEN_MODEL=qwen3.8-flash`. Use the Singapore Model Studio workspace endpoint in `QWEN_BASE_URL`, ending with `/compatible-mode/v1`; the workspace ID is required. Keep API keys private.
 
 ## Local architecture
 
@@ -52,13 +52,13 @@ The Master and Worker share the artifact directory, so large MP4 files are copie
 
 1. Source Agent — authorized source validation and acquisition.
 2. Transcription Agent — Faster-Whisper speech-to-text.
-3. Highlight Agent — Groq semantic selection when configured, otherwise local speech-density heuristic.
+3. Highlight Agent — Qwen semantic selection first, Groq fallback, then local speech-density heuristic.
 4. Editing Agent — FFmpeg cutting and vertical rendering.
 5. Subtitle Agent — SRT generation and burn-in.
 6. Thumbnail Agent — representative frame extraction.
 7. QC Agent — FFprobe checks and full FFmpeg decode validation.
 
-Groq is one shared optional reasoning engine for semantic highlight selection, not seven separate AI services. Do not put the API key in browser code or commit `.env.local`.
+Qwen and Groq are shared optional reasoning engines used by the Highlight Agent, not seven separate AI services. Do not put API keys in browser code or commit `.env.local`.
 
 Live agent status is available from the local Master at `GET /agents` (Master token required). Per-job agent status is included in `GET /jobs/{job_id}`.
 
