@@ -1,31 +1,36 @@
-# Lerry Clipper Worker — VPS 2
+# Lerry Clipper Worker — Local Windows
 
-This worker polls VPS 1, downloads only owner-authorized sources, transcribes with Faster-Whisper tiny (CPU int8), ranks speech-rich 42-second windows, renders up to five 9:16 MP4s with FFmpeg, adds readable subtitles and modest image/audio correction, extracts thumbnails, and uploads artifacts to Master.
+One local CPU Worker executes seven sequential staff stages. It polls the local Master, acquires only owner-authorized sources, transcribes with Faster-Whisper tiny (CPU/int8), ranks speech-rich windows, renders up to five vertical MP4s, creates subtitles and thumbnails, and runs technical QC.
 
-## Environment
-- `CLIPPER_MASTER_URL`: HTTPS base URL for VPS 1.
-- `CLIPPER_WORKER_TOKEN`: worker-only credential matching VPS 1.
-- `CLIPPER_WHISPER_MODEL`: defaults to `tiny`.
-- `CLIPPER_MAX_CLIPS`: defaults to 5.
-- `CLIPPER_POLL_SECONDS`: defaults to 8.
-- `CLIPPER_WORK_DIR`: local temporary disk path.
+## Run from repository root
 
-## Run with Docker
-```bash
-docker build -t lerry-clipper-worker .
-docker run --rm --restart unless-stopped \
-  -e CLIPPER_MASTER_URL=https://MASTER_HOST \
-  -e CLIPPER_WORKER_TOKEN=REPLACE_WITH_WORKER_SECRET \
-  -v lerry-worker-cache:/root/.cache/huggingface \
-  -v lerry-worker-work:/app/work \
-  lerry-clipper-worker
+```powershell
+python -m pip install -r services/worker/requirements.txt
+cd services/worker
+python worker.py
 ```
 
-The first run downloads the Whisper tiny model. On 2 GB RAM VPS, keep one worker process and one job at a time; CPU rendering may be slow. Provide adequate free disk space. Do not run this as a public unauthenticated service.
+The Worker loads the repository-root `.env.local`. The recommended launcher is `services/local/start-all.bat`.
 
-## Important limitations
-- Current highlight ranking is a deterministic speech-density heuristic, not semantic AI judgement. It can miss visual-only highlights or select an incomplete thought.
-- Vertical framing is centered, not face-aware. Check important subjects are not cropped.
-- Visual adjustments are intentionally modest. Captions are sentence-level, not karaoke word-by-word.
-- The pipeline must be tested with an authorized source before production use. Platform terms and source rights still apply.
-- Worker marks a job completed only after MP4, thumbnail, and metadata uploads succeed. Owner review remains mandatory.
+## Configuration
+
+- `CLIPPER_MASTER_URL`: defaults to `http://127.0.0.1:8000`.
+- `CLIPPER_WORKER_TOKEN`: local Worker credential.
+- `CLIPPER_WHISPER_MODEL`: defaults to `tiny`.
+- `CLIPPER_MAX_CLIPS`: defaults to 5 (hard cap 5).
+- `CLIPPER_POLL_SECONDS`: defaults to 5.
+- `CLIPPER_WORK_DIR`: temporary work directory.
+- `CLIPPER_ARTIFACT_DIR`: shared artifact directory; must match the Master path.
+- `CLIPPER_MAX_SOURCE_GB`: source-size cap, defaults to 2 GB.
+
+## Seven staff stages
+
+Source → Transcription → Highlight → Editing → Subtitle → Thumbnail → QC. Agent state is sent to Master heartbeat and per-job status endpoints. Artifacts are copied to the shared local disk rather than sent through multipart HTTP, avoiding large MP4 memory buffers.
+
+## Limitations
+
+- Highlight ranking is a speech-density heuristic, not semantic AI judgment.
+- Vertical framing is centered, not face-aware.
+- Captions are sentence-level, not karaoke word-by-word.
+- QC checks technical validity; owner must inspect editorial quality and rights.
+- Keep one Worker process and one active job at a time on a typical PC.
