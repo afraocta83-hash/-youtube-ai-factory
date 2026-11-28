@@ -146,8 +146,9 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
         try:
             transcript = [{"start": round(s["start"], 2), "end": round(s["end"], 2), "text": s["text"]} for s in segments]
             transcript_text = json.dumps(transcript, ensure_ascii=False)
-            if len(transcript_text) > 14000:
-                transcript_text = transcript_text[:14000]
+            while len(transcript_text) > 14000 and transcript:
+                transcript.pop()
+                transcript_text = json.dumps(transcript, ensure_ascii=False)
             response = SESSION.post(
                 "https://api.groq.com/openai/v1/chat/completions",
                 headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
