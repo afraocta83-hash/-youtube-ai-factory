@@ -1,4 +1,5 @@
 from pathlib import Path
+import os
 import sys
 
 import requests
@@ -8,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[2]
 load_dotenv(ROOT / ".env.local")
 MASTER = "http://127.0.0.1:8000"
 DASHBOARD = "http://127.0.0.1:3000"
-TOKEN = __import__("os").getenv("CLIPPER_API_TOKEN", "")
+TOKEN = os.getenv("CLIPPER_API_TOKEN", "")
 EXPECTED = {
     "Source Agent", "Transcription Agent", "Highlight Agent",
     "Editing Agent", "Subtitle Agent", "Thumbnail Agent", "QC Agent",
