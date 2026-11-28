@@ -205,8 +205,8 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
         try:
             data = request_semantic_highlights(provider, transcript_text, duration)
             publication = data.get("publication") or {}
-            title = re.sub(r"\\s+", " ", str(publication.get("title", ""))).strip()[:90]
-            description = re.sub(r"\\s+", " ", str(publication.get("description", ""))).strip()[:1200]
+            title = re.sub(r"\s+", " ", str(publication.get("title", ""))).strip()[:90]
+            description = re.sub(r"\s+", " ", str(publication.get("description", ""))).strip()[:1200]
             hashtags = [tag for tag in publication.get("hashtags", []) if isinstance(tag, str) and re.fullmatch(r"#[A-Za-z0-9_]{2,30}", tag)][:8]
             if title and description and hashtags:
                 LAST_PUBLICATION_METADATA = {"title": title, "description": description, "hashtags": hashtags}
