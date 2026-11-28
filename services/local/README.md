@@ -52,11 +52,13 @@ The Master and Worker share the artifact directory, so large MP4 files are copie
 
 1. Source Agent — authorized source validation and acquisition.
 2. Transcription Agent — Faster-Whisper speech-to-text.
-3. Highlight Agent — speech-density candidate ranking (heuristic, not semantic AI).
+3. Highlight Agent — Groq semantic selection when configured, otherwise local speech-density heuristic.
 4. Editing Agent — FFmpeg cutting and vertical rendering.
 5. Subtitle Agent — SRT generation and burn-in.
 6. Thumbnail Agent — representative frame extraction.
-7. QC Agent — FFprobe checks and full FFmpeg decode validation.\n\nGroq is one shared optional reasoning engine for semantic highlight selection, not seven separate AI services. Do not put the API key in browser code or commit `.env.local`.
+7. QC Agent — FFprobe checks and full FFmpeg decode validation.
+
+Groq is one shared optional reasoning engine for semantic highlight selection, not seven separate AI services. Do not put the API key in browser code or commit `.env.local`.
 
 Live agent status is available from the local Master at `GET /agents` (Master token required). Per-job agent status is included in `GET /jobs/{job_id}`.
 
