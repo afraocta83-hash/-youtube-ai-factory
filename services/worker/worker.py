@@ -324,6 +324,7 @@ def process(job: dict):
                 set_agent("Subtitle Agent", "working", pct, f"Membuat subtitle klip {index}/{len(candidates)}.")
                 update(job_id, "processing", min(82, 30 + index * 10), f"Editing dan Subtitle Agent merender klip {index} dari {len(candidates)}.")
                 video, thumb = render_clip(source, rows, start, end, index, folder)
+                set_agent("QC Agent", "working", int(index / len(candidates) * 100), f"Memeriksa MP4, subtitle, dan thumbnail klip {index}/{len(candidates)}.")
                 subtitle_file = folder / f"clip-{index:02}.srt"
                 qc = qc_clip(video, thumb, subtitle_file)
                 metadata["qc"].append(qc)
