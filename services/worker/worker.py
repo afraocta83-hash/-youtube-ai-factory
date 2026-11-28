@@ -3,6 +3,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -90,7 +91,7 @@ def download_source(url: str, folder: Path) -> Path:
     template = str(folder / "source.%(ext)s")
     max_size = f"{MAX_SOURCE_GB:g}G"
     run([
-        "yt-dlp", "--no-playlist", "--no-warnings", "--restrict-filenames",
+        sys.executable, "-m", "yt_dlp", "--no-playlist", "--no-warnings", "--restrict-filenames",
         "--max-filesize", max_size, "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
         "--merge-output-format", "mp4", "-o", template, url,
     ], timeout=2400)
@@ -346,7 +347,7 @@ def heartbeat_loop():
 def main():
     if not WORKER_TOKEN:
         raise SystemExit("CLIPPER_WORKER_TOKEN belum diatur di .env.local. Jalankan services/local/start-all.bat.")
-    missing = [name for name in ("ffmpeg", "ffprobe", "yt-dlp") if shutil.which(name) is None]
+    missing = [name for name in ("ffmpeg", "ffprobe") if shutil.which(name) is None]
     if missing:
         raise SystemExit("Program belum ditemukan di PATH Windows: " + ", ".join(missing))
     print(f"Lerry Clipper Worker lokal aktif. Master={MASTER_URL}; model={MODEL_SIZE}; CPU=int8", flush=True)
