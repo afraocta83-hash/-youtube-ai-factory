@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import time
@@ -8,18 +9,27 @@ from pathlib import Path
 from typing import Any
 
 import requests
+from dotenv import load_dotenv
 from faster_whisper import WhisperModel
 
-MASTER_URL = os.environ["CLIPPER_MASTER_URL"].rstrip("/")
-WORKER_TOKEN = os.environ["CLIPPER_WORKER_TOKEN"]
-POLL_SECONDS = int(os.getenv("CLIPPER_POLL_SECONDS", "8"))
-OUTPUT_DIR = Path(os.getenv("CLIPPER_WORK_DIR", "./work"))
-MAX_CLIPS = int(os.getenv("CLIPPER_MAX_CLIPS", "5"))
+ROOT = Path(__file__).resolve().parents[2]
+load_dotenv(ROOT / ".env.local")
+MASTER_URL = os.getenv("CLIPPER_MASTER_URL", "http://127.0.0.1:8000").rstrip("/")
+WORKER_TOKEN = os.getenv("CLIPPER_WORKER_TOKEN", "")
+POLL_SECONDS = max(2, int(os.getenv("CLIPPER_POLL_SECONDS", "5")))
+OUTPUT_DIR = Path(os.getenv("CLIPPER_WORK_DIR", str(ROOT / "work")))
+ARTIFACT_DIR = Path(os.getenv("CLIPPER_ARTIFACT_DIR", str(ROOT / "artifacts")))
+MAX_CLIPS = min(5, max(1, int(os.getenv("CLIPPER_MAX_CLIPS", "5"))))
 MODEL_SIZE = os.getenv("CLIPPER_WHISPER_MODEL", "tiny")
+MAX_SOURCE_GB = float(os.getenv("CLIPPER_MAX_SOURCE_GB", "2"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
 HEADERS = {"Authorization": f"Bearer {WORKER_TOKEN}"}
 SESSION = requests.Session()
 WHISPER = None
+AGENT_NAMES = ["Source Agent", "Transcription Agent", "Highlight Agent", "Editing Agent", "Subtitle Agent", "Thumbnail Agent", "QC Agent"]
+AGENTS = {name: {"status": "idle", "progress": 0, "message": "Menunggu tugas"} for name in AGENT_NAMES}
+CURRENT_JOB = None
 
 
 def run(command: list[str], timeout: int = 3600) -> str:
@@ -27,50 +37,71 @@ def run(command: list[str], timeout: int = 3600) -> str:
     return result.stdout.strip()
 
 
-def update(job_id: str, status: str, progress: int, message: str, error: str | None = None, clips: list[dict] | None = None, qc_report: str | None = None, metadata_ref: str | None = None):
-    payload: dict[str, Any] = {"status": status, "progress": progress, "message": message, "error": error}
+def heartbeat():
+    try:
+        SESSION.post(f"{MASTER_URL}/worker/heartbeat", headers=HEADERS,
+                     json={"current_job": CURRENT_JOB, "agents": AGENTS}, timeout=8).raise_for_status()
+    except requests.RequestException as exc:
+        print(f"Heartbeat gagal: {exc}", flush=True)
+
+
+def set_agent(name: str, status: str, progress: int, message: str):
+    AGENTS[name] = {"status": status, "progress": max(0, min(100, progress)), "message": message}
+    heartbeat()
+
+
+def update(job_id: str, status: str, progress: int, message: str, error: str | None = None,
+           clips: list[dict] | None = None, qc_report: str | None = None,
+           metadata_ref: str | None = None):
+    payload: dict[str, Any] = {
+        "status": status, "progress": progress, "message": message, "error": error,
+        "agents": AGENTS,
+    }
     if clips is not None:
         payload["result_json"] = json.dumps({"clips": clips, "qc_report": qc_report, "metadata": metadata_ref})
     response = SESSION.post(f"{MASTER_URL}/worker/jobs/{job_id}/status", headers=HEADERS, json=payload, timeout=30)
     response.raise_for_status()
+    heartbeat()
 
 
 def upload(job_id: str, path: Path) -> str:
-    with path.open("rb") as stream:
-        response = SESSION.post(
-            f"{MASTER_URL}/worker/jobs/{job_id}/artifacts",
-            headers=HEADERS,
-            files={"file": (path.name, stream, "application/octet-stream")},
-            timeout=300,
-        )
-    response.raise_for_status()
-    return response.json()["url"]
+    # On the local Windows setup, Master and Worker share the same disk.
+    # Copying locally avoids buffering large MP4 files in an HTTP multipart request.
+    target_dir = ARTIFACT_DIR / job_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / path.name
+    shutil.copy2(path, target)
+    return f"/artifacts/{job_id}/{path.name}"
 
 
 def get_whisper():
     global WHISPER
     if WHISPER is None:
+        print(f"Memuat Faster-Whisper model={MODEL_SIZE} di CPU...", flush=True)
         WHISPER = WhisperModel(MODEL_SIZE, device="cpu", compute_type="int8", cpu_threads=2, num_workers=1)
     return WHISPER
 
 
 def download_source(url: str, folder: Path) -> Path:
     template = str(folder / "source.%(ext)s")
+    max_size = f"{MAX_SOURCE_GB:g}G"
     run([
         "yt-dlp", "--no-playlist", "--no-warnings", "--restrict-filenames",
-        "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
+        "--max-filesize", max_size, "-f", "bv*[height<=1080]+ba/b[height<=1080]/b",
         "--merge-output-format", "mp4", "-o", template, url,
-    ], timeout=1800)
-    candidates = list(folder.glob("source.*"))
-    candidates = [p for p in candidates if p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}]
+    ], timeout=2400)
+    candidates = [p for p in folder.glob("source.*") if p.suffix.lower() in {".mp4", ".mkv", ".webm", ".mov"}]
     if not candidates:
         raise RuntimeError("Sumber tidak dapat diunduh atau formatnya tidak didukung.")
-    return candidates[0]
+    source = candidates[0]
+    if source.stat().st_size > MAX_SOURCE_GB * 1024**3:
+        raise RuntimeError("Ukuran video sumber melewati batas konfigurasi lokal.")
+    return source
 
 
 def transcribe(source: Path):
     audio = source.parent / "audio.wav"
-    run(["ffmpeg", "-y", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", "-threads", "2", str(audio)], timeout=900)
+    run(["ffmpeg", "-y", "-i", str(source), "-vn", "-ac", "1", "-ar", "16000", "-threads", "2", str(audio)], timeout=1200)
     segments, info = get_whisper().transcribe(str(audio), vad_filter=True, word_timestamps=False, beam_size=1)
     rows = []
     for seg in segments:
@@ -92,7 +123,6 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
             words = sum(len(s["text"].split()) for s in rows)
             speech = sum(max(0, min(s["end"], end) - max(s["start"], cursor)) for s in rows)
             density = words / max(end - cursor, 1)
-            # Prefer coherent, speech-rich moments; skip near-silent sections.
             score = density * 2.0 + min(speech / max(end - cursor, 1), 1.0)
             if words >= 18:
                 candidates.append((score, cursor, end, rows))
@@ -128,12 +158,12 @@ def render_clip(source: Path, rows: list[dict], start: float, end: float, index:
     srt = folder / f"clip-{index:02}.srt"
     write_srt(rows, start, end, srt)
     output = folder / f"clip-{index:02}.mp4"
-    # Center crop is the safe baseline; face-aware reframing can be added later.
+    filter_path = srt.resolve().as_posix().replace(":", r"\:").replace("'", r"\'")
     vf = (
         "scale=1080:1920:force_original_aspect_ratio=increase,"
         "crop=1080:1920,eq=brightness=0.015:contrast=1.04:saturation=1.06,"
         "unsharp=5:5:0.35:3:3:0.15,"
-        f"subtitles='{srt.as_posix()}':force_style='FontName=Arial,FontSize=18,"
+        f"subtitles='{filter_path}':force_style='FontName=Arial,FontSize=18,"
         "Bold=1,Outline=2,Shadow=1,Alignment=2,MarginV=150,PrimaryColour=&H00FFFFFF,"
         "OutlineColour=&H00101010'"
     )
@@ -142,16 +172,16 @@ def render_clip(source: Path, rows: list[dict], start: float, end: float, index:
         "-vf", vf, "-af", "loudnorm=I=-16:TP=-1.5:LRA=11",
         "-c:v", "libx264", "-preset", "ultrafast", "-crf", "24", "-threads", "2",
         "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", str(output),
-    ], timeout=1800)
+    ], timeout=2400)
     thumb = folder / f"thumbnail-{index:02}.jpg"
-    run(["ffmpeg", "-y", "-ss", f"{min(3, duration/3):.2f}", "-i", str(output), "-frames:v", "1", "-q:v", "3", str(thumb)], timeout=120)
+    run(["ffmpeg", "-y", "-ss", f"{min(3, duration/3):.2f}", "-i", str(output), "-frames:v", "1", "-q:v", "3", str(thumb)], timeout=180)
     return output, thumb
 
 
 def qc_clip(path: Path) -> dict:
     probe = json.loads(run([
         "ffprobe", "-v", "error", "-show_entries",
-        "stream=codec_type,codec_name,width,height", "-show_entries",
+        "stream=codec_type,codec_name,width,height,r_frame_rate", "-show_entries",
         "format=duration", "-of", "json", str(path)
     ]))
     video = next((stream for stream in probe.get("streams", []) if stream.get("codec_type") == "video"), None)
@@ -164,7 +194,7 @@ def qc_clip(path: Path) -> dict:
         "duration_15_to_60_seconds": 15 <= duration <= 60,
         "file_nonempty": path.is_file() and path.stat().st_size > 10000,
     }
-    run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"], timeout=600)
+    run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "null", "-"], timeout=900)
     checks["decode_integrity"] = True
     if not all(checks.values()):
         raise RuntimeError(f"QC gagal untuk {path.name}: {checks}")
@@ -172,68 +202,110 @@ def qc_clip(path: Path) -> dict:
 
 
 def process(job: dict):
+    global CURRENT_JOB
     job_id, url = job["id"], job["source_url"]
-    folder = OUTPUT_DIR / job_id
-    folder.mkdir(parents=True, exist_ok=True)
+    CURRENT_JOB = job_id
+    set_agent("Source Agent", "working", 10, "Memeriksa dan mengambil sumber video.")
+    update(job_id, "processing", 5, "Source Agent memeriksa sumber video yang telah dikonfirmasi.")
     try:
-        update(job_id, "processing", 5, "Mengambil sumber yang telah dikonfirmasi pemiliknya.")
-        source = download_source(url, folder)
-        probe = json.loads(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(source)]))
-        duration = float(probe["format"]["duration"])
-        if duration < 20:
-            raise RuntimeError("Video sumber terlalu pendek untuk target klip.")
-        update(job_id, "processing", 20, "Mentranskripsi audio dan mencari kandidat momen.")
-        segments, language = transcribe(source)
-        if not segments:
-            raise RuntimeError("Tidak ditemukan ucapan yang cukup untuk memilih momen otomatis.")
-        candidates = choose_clips(segments, duration)
-        if not candidates:
-            raise RuntimeError("Belum ada kandidat klip yang memenuhi ambang kualitas.")
-        urls = []
-        metadata = {"source": url, "language": language, "clips": [], "qc": []}
-        for index, (start, end, rows) in enumerate(candidates, 1):
-            update(job_id, "processing", min(85, 25 + index * 12), f"Merender klip {index} dari {len(candidates)}.")
-            video, thumb = render_clip(source, rows, start, end, index, folder)
-            qc = qc_clip(video)
-            metadata["qc"].append(qc)
-            video_url = upload(job_id, video)
-            thumb_url = upload(job_id, thumb)
-            srt_url = upload(job_id, folder / f"clip-{index:02}.srt")
-            urls.append({"video": video_url, "thumbnail": thumb_url, "subtitles": srt_url})
-            metadata["clips"].append({
-                "index": index, "start_seconds": round(start, 2), "end_seconds": round(end, 2),
-                "duration_seconds": round(end-start, 2), "video": video_url, "thumbnail": thumb_url, "subtitles": srt_url
-            })
-        metadata_path = folder / "metadata.json"
-        metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-        metadata_url = upload(job_id, metadata_path)
-        qc_path = folder / "qc-report.json"
-        qc_path.write_text(json.dumps({"passed": all(item["passed"] for item in metadata["qc"]), "clips": metadata["qc"]}, ensure_ascii=False, indent=2), encoding="utf-8")
-        qc_url = upload(job_id, qc_path)
-        update(job_id, "completed", 100, f"Selesai: {len(urls)} klip lolos QC teknis. Tinjau sebelum publikasi.", clips=urls, qc_report=qc_url, metadata_ref=metadata_url)
+        with tempfile.TemporaryDirectory(prefix=f"lerry-{job_id[:8]}-", dir=OUTPUT_DIR) as temp:
+            folder = Path(temp)
+            source = download_source(url, folder)
+            probe = json.loads(run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "json", str(source)]))
+            duration = float(probe["format"]["duration"])
+            if duration < 20:
+                raise RuntimeError("Video sumber terlalu pendek untuk target klip.")
+            set_agent("Source Agent", "done", 100, "Sumber valid dan siap diproses.")
+            set_agent("Transcription Agent", "working", 10, "Mengekstrak audio dan membuat transkrip.")
+            update(job_id, "processing", 18, "Transcription Agent mengubah audio menjadi teks bertimestamp.")
+            segments, language = transcribe(source)
+            if not segments:
+                raise RuntimeError("Tidak ditemukan ucapan yang cukup untuk memilih momen otomatis.")
+            set_agent("Transcription Agent", "done", 100, f"Transkrip selesai; bahasa terdeteksi: {language}.")
+            set_agent("Highlight Agent", "working", 15, "Mencari kandidat momen dengan konteks dan kepadatan ucapan.")
+            candidates = choose_clips(segments, duration)
+            if not candidates:
+                raise RuntimeError("Belum ada kandidat klip yang memenuhi ambang kualitas.")
+            set_agent("Highlight Agent", "done", 100, f"{len(candidates)} kandidat klip dipilih.")
+            set_agent("Editing Agent", "working", 0, "Memotong dan merender video vertikal.")
+            set_agent("Subtitle Agent", "working", 0, "Menyusun subtitle dari transkrip.")
+            set_agent("Thumbnail Agent", "working", 0, "Menyiapkan thumbnail dari hasil render.")
+            metadata = {"source": url, "language": language, "clips": [], "qc": [], "selection_method": "speech-density heuristic"}
+            clips_for_dashboard = []
+            for index, (start, end, rows) in enumerate(candidates, 1):
+                pct = int((index - 1) / len(candidates) * 100)
+                set_agent("Editing Agent", "working", pct, f"Merender klip {index}/{len(candidates)}.")
+                set_agent("Subtitle Agent", "working", pct, f"Membuat subtitle klip {index}/{len(candidates)}.")
+                update(job_id, "processing", min(82, 30 + index * 10), f"Editing dan Subtitle Agent merender klip {index} dari {len(candidates)}.")
+                video, thumb = render_clip(source, rows, start, end, index, folder)
+                qc = qc_clip(video)
+                metadata["qc"].append(qc)
+                video_url = upload(job_id, video)
+                thumb_url = upload(job_id, thumb)
+                srt_url = upload(job_id, folder / f"clip-{index:02}.srt")
+                clips_for_dashboard.append({"video": video_url, "thumbnail": thumb_url, "subtitles": srt_url})
+                metadata["clips"].append({
+                    "index": index, "start_seconds": round(start, 2), "end_seconds": round(end, 2),
+                    "duration_seconds": round(end-start, 2), "video": video_url,
+                    "thumbnail": thumb_url, "subtitles": srt_url
+                })
+                set_agent("Editing Agent", "working", int(index / len(candidates) * 100), f"Klip {index}/{len(candidates)} selesai.")
+                set_agent("Subtitle Agent", "working", int(index / len(candidates) * 100), f"Subtitle klip {index}/{len(candidates)} selesai.")
+                set_agent("Thumbnail Agent", "working", int(index / len(candidates) * 100), f"Thumbnail klip {index}/{len(candidates)} selesai.")
+            set_agent("Editing Agent", "done", 100, "Semua video berhasil dirender.")
+            set_agent("Subtitle Agent", "done", 100, "Semua subtitle berhasil dibuat.")
+            set_agent("Thumbnail Agent", "done", 100, "Semua thumbnail berhasil dibuat.")
+            metadata_path = folder / "metadata.json"
+            metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+            metadata_url = upload(job_id, metadata_path)
+            set_agent("QC Agent", "working", 20, "Memvalidasi semua file dan laporan QC.")
+            qc_path = folder / "qc-report.json"
+            qc_path.write_text(json.dumps({"passed": all(item["passed"] for item in metadata["qc"]), "clips": metadata["qc"]}, ensure_ascii=False, indent=2), encoding="utf-8")
+            qc_url = upload(job_id, qc_path)
+            if not clips_for_dashboard or not all(item["passed"] for item in metadata["qc"]):
+                raise RuntimeError("QC akhir gagal; hasil tidak diteruskan ke owner.")
+            set_agent("QC Agent", "done", 100, "Semua klip lolos QC teknis.")
+            update(job_id, "completed", 100, f"Selesai: {len(clips_for_dashboard)} klip lolos QC teknis. Menunggu pemeriksaan owner.",
+                   clips=clips_for_dashboard, qc_report=qc_url, metadata_ref=metadata_url)
     except Exception as exc:
-        update(job_id, "failed", 0, "Produksi gagal. Periksa pesan error sebelum mencoba ulang.", error=str(exc)[:1200])
+        for name, state in list(AGENTS.items()):
+            if state["status"] == "working":
+                set_agent(name, "error", state["progress"], str(exc)[:180])
+        try:
+            update(job_id, "failed", 0, "Produksi gagal. Periksa pesan error sebelum mencoba ulang.", error=str(exc)[:1200])
+        except requests.RequestException as report_error:
+            print(f"Gagal melaporkan error job: {report_error}", flush=True)
         raise
+    finally:
+        CURRENT_JOB = None
+        AGENTS.update({name: {"status": "idle", "progress": 0, "message": "Menunggu tugas"} for name in AGENT_NAMES})
+        heartbeat()
 
 
 def main():
-    print(f"Lerry Clipper Worker online. Master={MASTER_URL}; model={MODEL_SIZE}", flush=True)
+    if not WORKER_TOKEN:
+        raise SystemExit("CLIPPER_WORKER_TOKEN belum diatur di .env.local. Jalankan services/local/start-all.bat.")
+    missing = [name for name in ("ffmpeg", "ffprobe", "yt-dlp") if shutil.which(name) is None]
+    if missing:
+        raise SystemExit("Program belum ditemukan di PATH Windows: " + ", ".join(missing))
+    print(f"Lerry Clipper Worker lokal aktif. Master={MASTER_URL}; model={MODEL_SIZE}; CPU=int8", flush=True)
     while True:
         try:
-            response = SESSION.post(f"{MASTER_URL}/worker/jobs/claim", headers=HEADERS, timeout=30)
+            heartbeat()
+            response = SESSION.post(f"{MASTER_URL}/worker/jobs/claim", headers=HEADERS, timeout=20)
             response.raise_for_status()
             job = response.json().get("job")
             if job:
-                print(f"Processing job {job['id']}", flush=True)
+                print(f"Memproses job {job['id']}", flush=True)
                 try:
                     process(job)
                 except Exception as exc:
-                    print(f"Job {job['id']} failed: {exc}", flush=True)
+                    print(f"Job {job['id']} gagal: {exc}", flush=True)
             else:
                 time.sleep(POLL_SECONDS)
         except Exception as exc:
-            print(f"Master connection error: {exc}", flush=True)
-            time.sleep(max(POLL_SECONDS, 15))
+            print(f"Master lokal belum merespons: {exc}", flush=True)
+            time.sleep(max(POLL_SECONDS, 10))
 
 
 if __name__ == "__main__":
