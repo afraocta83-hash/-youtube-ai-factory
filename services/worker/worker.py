@@ -21,6 +21,9 @@ OUTPUT_DIR = Path(os.getenv("CLIPPER_WORK_DIR", str(ROOT / "work")))
 ARTIFACT_DIR = Path(os.getenv("CLIPPER_ARTIFACT_DIR", str(ROOT / "artifacts")))
 MAX_CLIPS = min(5, max(1, int(os.getenv("CLIPPER_MAX_CLIPS", "5"))))
 MODEL_SIZE = os.getenv("CLIPPER_WHISPER_MODEL", "tiny")
+GROQ_API_KEY = os.getenv("GROQ_API_KEY") or os.getenv("GROQ_API_KEY2") or ""
+GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-120b")
+LAST_HIGHLIGHT_ENGINE = "local heuristic"
 MAX_SOURCE_GB = float(os.getenv("CLIPPER_MAX_SOURCE_GB", "2"))
 OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 ARTIFACT_DIR.mkdir(parents=True, exist_ok=True)
@@ -111,7 +114,7 @@ def transcribe(source: Path):
     return rows, info.language
 
 
-def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, float, list[dict]]]:
+def choose_clips_heuristic(segments: list[dict], duration: float) -> list[tuple[float, float, list[dict]]]:
     if not segments:
         return []
     candidates = []
@@ -135,6 +138,56 @@ def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, flo
         if len(selected) >= MAX_CLIPS:
             break
     return sorted(selected, key=lambda item: item[0])
+
+
+def choose_clips(segments: list[dict], duration: float) -> list[tuple[float, float, list[dict]]]:
+    global LAST_HIGHLIGHT_ENGINE
+    if GROQ_API_KEY:
+        try:
+            transcript = [{"start": round(s["start"], 2), "end": round(s["end"], 2), "text": s["text"]} for s in segments]
+            transcript_text = json.dumps(transcript, ensure_ascii=False)
+            if len(transcript_text) > 14000:
+                transcript_text = transcript_text[:14000]
+            response = SESSION.post(
+                "https://api.groq.com/openai/v1/chat/completions",
+                headers={"Authorization": f"Bearer {GROQ_API_KEY}", "Content-Type": "application/json"},
+                json={
+                    "model": GROQ_MODEL, "temperature": 0.1, "max_tokens": 1400,
+                    "response_format": {"type": "json_object"},
+                    "messages": [
+                        {"role": "system", "content": (
+                            "You are a strict short-form video highlight editor. Use only supplied transcript and timestamps. "
+                            "Do not invent events, quotes, or timestamps. Select up to five self-contained compelling clips. "
+                            "Each clip must be 15 to 60 seconds, preserve the speaker's meaning, begin near a strong hook, "
+                            "and end at a natural boundary. Return JSON only with this shape: "
+                            "{\"clips\":[{\"start_seconds\":0,\"end_seconds\":30,\"reason\":\"...\"]}. "
+                            "All timestamps must fall within the source duration."
+                        )},
+                        {"role": "user", "content": f"Source duration: {duration:.2f} seconds. Transcript: {transcript_text}"}
+                    ]
+                },
+                timeout=55,
+            )
+            response.raise_for_status()
+            raw = response.json()["choices"][0]["message"]["content"]
+            data = json.loads(raw)
+            chosen = []
+            for item in data.get("clips", [])[:MAX_CLIPS]:
+                start = max(0.0, float(item["start_seconds"]))
+                end = min(duration, float(item["end_seconds"]))
+                if not 15 <= end - start <= 60:
+                    continue
+                rows = [s for s in segments if s["end"] > start and s["start"] < end]
+                if not rows or any(abs(start - prior[0]) < 15 for prior in chosen):
+                    continue
+                chosen.append((start, end, rows))
+            if chosen:
+                LAST_HIGHLIGHT_ENGINE = f"Groq semantic ({GROQ_MODEL})"
+                return sorted(chosen, key=lambda item: item[0])
+        except Exception as exc:
+            print(f"Groq Highlight Agent fallback ke heuristik lokal: {exc}", flush=True)
+    LAST_HIGHLIGHT_ENGINE = "local speech-density heuristic"
+    return choose_clips_heuristic(segments, duration)
 
 
 def write_srt(rows: list[dict], start: float, end: float, path: Path):
@@ -226,11 +279,11 @@ def process(job: dict):
             candidates = choose_clips(segments, duration)
             if not candidates:
                 raise RuntimeError("Belum ada kandidat klip yang memenuhi ambang kualitas.")
-            set_agent("Highlight Agent", "done", 100, f"{len(candidates)} kandidat klip dipilih.")
+            set_agent("Highlight Agent", "done", 100, f"{len(candidates)} kandidat dipilih dengan {LAST_HIGHLIGHT_ENGINE}.")
             set_agent("Editing Agent", "working", 0, "Memotong dan merender video vertikal.")
             set_agent("Subtitle Agent", "working", 0, "Menyusun subtitle dari transkrip.")
             set_agent("Thumbnail Agent", "working", 0, "Menyiapkan thumbnail dari hasil render.")
-            metadata = {"source": url, "language": language, "clips": [], "qc": [], "selection_method": "speech-density heuristic"}
+            metadata = {"source": url, "language": language, "clips": [], "qc": [], "selection_method": LAST_HIGHLIGHT_ENGINE}
             clips_for_dashboard = []
             for index, (start, end, rows) in enumerate(candidates, 1):
                 pct = int((index - 1) / len(candidates) * 100)
