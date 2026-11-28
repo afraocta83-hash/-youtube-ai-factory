@@ -36,9 +36,8 @@ defaults = {
     "GROQ_API_KEY2": "",
     "GROQ_API_KEY3": "",
     "GROQ_MODEL": "openai/gpt-oss-120b",
-    "QWEN_API_KEY": "",
-    "QWEN_BASE_URL": "",
-    "QWEN_MODEL": "qwen3.8-flash",
+    "OLLAMA_BASE_URL": "http://127.0.0.1:11434/v1",
+    "OLLAMA_MODEL": "qwen3:4b",
 }
 for key, default in defaults.items():
     if key in {"CLIPPER_MASTER_URL", "CLIPPER_DB_PATH", "CLIPPER_ARTIFACT_DIR", "CLIPPER_WORK_DIR"}:
