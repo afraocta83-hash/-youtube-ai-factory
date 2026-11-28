@@ -41,7 +41,7 @@ The launcher generates a private `.env.local` with random local tokens, installs
 |---|---|---|
 | Source Agent | yt-dlp + FFprobe | Validated source |
 | Transcription Agent | Faster-Whisper tiny | Transcript + timestamps |
-| Highlight Agent | Speech-density scoring | Up to five candidate ranges |
+| Highlight Agent | Groq semantic selection when configured; local heuristic fallback | Up to five candidate ranges |
 | Editing Agent | FFmpeg / libx264 | Vertical H.264 MP4 |
 | Subtitle Agent | Transcript + SRT | Burned-in captions + SRT |
 | Thumbnail Agent | FFmpeg frame extraction | JPG thumbnail |
