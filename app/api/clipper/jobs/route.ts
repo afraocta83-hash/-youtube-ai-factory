@@ -27,7 +27,7 @@ function checkOrigin(request: Request) {
 export async function POST(request: Request) {
   if (!checkOrigin(request)) return NextResponse.json({error:"Origin tidak diizinkan."},{status:403});
   const config = masterConfig();
-  if (!config) return NextResponse.json({error:"VPS Master belum terhubung. Dashboard sudah siap; antrean akan aktif setelah CLIPPER_MASTER_URL dan CLIPPER_API_TOKEN dipasang sebagai secret server-side."},{status:503});
+  if (!config) return NextResponse.json({error:"Master lokal belum siap. Jalankan services/local/start-all.bat di PC ini."},{status:503});
   try {
     const body = await request.json();
     if (!validSourceUrl(body?.url)) return NextResponse.json({error:"Masukkan link YouTube HTTPS yang valid."},{status:400});
@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     const data = await upstream.json().catch(()=>({}));
     return NextResponse.json(data,{status:upstream.status});
   } catch {
-    return NextResponse.json({error:"VPS Master tidak merespons. Coba lagi setelah koneksi mesin pulih."},{status:502});
+    return NextResponse.json({error:"Master lokal tidak merespons. Pastikan jendela Lerry Master masih berjalan."},{status:502});
   }
 }
 
@@ -58,6 +58,6 @@ export async function GET(request: Request) {
     const data = await upstream.json().catch(()=>({}));
     return NextResponse.json(data,{status:upstream.status});
   } catch {
-    return NextResponse.json({error:"Tidak dapat menghubungi VPS Master."},{status:502});
+    return NextResponse.json({error:"Tidak dapat menghubungi Master lokal."},{status:502});
   }
 }
