@@ -31,7 +31,7 @@ export async function GET(request: Request) {
   try {
     const upstream = await fetch(
       `${configBase}/artifacts/${encodeURIComponent(job)}/${encodeURIComponent(file)}`,
-      { headers: { Authorization: `Bearer ${token}` }, cache: "no-store", signal: AbortSignal.timeout(60000) }
+      { headers: { Authorization: `Bearer ${token}`, ...(request.headers.get("range") ? { Range: request.headers.get("range")! } : {}) }, cache: "no-store", signal: AbortSignal.timeout(60000) }
     );
     if (!upstream.ok || !upstream.body) {
       return NextResponse.json({ error: upstream.status === 404 ? "File tidak ditemukan." : "Gagal mengambil file hasil." }, { status: upstream.status || 502 });
@@ -40,7 +40,11 @@ export async function GET(request: Request) {
     headers.set("Content-Type", upstream.headers.get("content-type") || "application/octet-stream");
     headers.set("Content-Disposition", `inline; filename="${file.replace(/["\\\\]/g, "")}"`);
     headers.set("Cache-Control", "private, no-store");
-    return new Response(upstream.body, { status: 200, headers });
+    for (const name of ["content-range", "accept-ranges", "content-length"]) {
+      const value = upstream.headers.get(name);
+      if (value) headers.set(name, value);
+    }
+    return new Response(upstream.body, { status: upstream.status, headers });
   } catch {
     return NextResponse.json({ error: "Tidak dapat menghubungi Master lokal." }, { status: 502 });
   }
